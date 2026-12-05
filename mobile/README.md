@@ -4,13 +4,20 @@ Android app for the Long Tail project (Solana Mobile / Seeker track). Expo + Rea
 `npx solana-mobile@latest create --template expo-kit-wallet` (official template, `@solana/kit` + Mobile Wallet Adapter).
 Spec: [`docs/plans/seeker-app.md`](../docs/plans/seeker-app.md).
 
-Status: **M1–M5**. M4 takes a paper call: Long, Short, or Wait, signed as a devnet Memo and stored by `social`.
-M5 closes it when the hour is up: win, loss, or flat from the CoinGecko price. An RWA that expires outside
+Status: **M1–M8** on `main`. The bar is Feed, Screener, Follows, Record, and Profile.
+
+M4 seals a paper thesis: Bullish, Bearish, or Wait, signed as a devnet Memo and stored by `social`.
+M5 closes it when the hour is up: confirmed, missed, or flat from the CoinGecko price. An RWA that expires outside
 NYSE hours uses the tokenized Solana price, and the screen labels that print as a proxy, not the official quote.
+M6 stamps a resolved thesis and shares an evidence card. M7 registers an Expo push token and notifies when a
+followed asset leaves Wait. M8 is Record: resolved theses plus engine and auditor hit rates, always with N.
+
+A release APK refuses loopback and cleartext. Build it from the repo root with `scripts/release-apk.sh` and public
+https values for `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_SOCIAL_URL`. The CoinGecko key is not an input.
 
 - **M1:** connect a wallet over MWA, show the full address, and sign a plain message. Devnet only: the cluster list has
   devnet and nothing else, and the template's mainnet reads (`.skr` domain, Genesis Token) were removed.
-- **M2, Screener tab:** `GET /screener` from `api-rs`. RWA, Solana and majors, with LONG / SHORT / WAIT badges,
+- **M2, Screener tab:** `GET /screener` from `api-rs`. RWA, Solana and majors, with Bullish / Bearish / Wait badges,
   conviction, and the gap vs the NYSE close on RWA rows (24h change on crypto). Missing values show `—`, never `0`.
 - **M3, asset detail:** the `score_tape` reading from `GET /tape?tf=1d`, entry and level, conviction, liquidity and
   pools, and for RWA the session desk from `GET /weekend?ids=` (NYSE close, tokenized price, trades, issuers). The

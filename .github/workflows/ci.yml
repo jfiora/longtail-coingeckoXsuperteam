@@ -38,6 +38,15 @@ jobs:
       - name: docker compose build
         run: docker compose build
       # Official Google image; scans both lockfiles and fails on any known vulnerability.
+      - name: release URL preflight
+        run: node --test scripts/release-urls.test.mjs
+      - name: no committed secrets
+        run: |
+          set -euo pipefail
+          if git grep -nE 'COINGECKO_API_KEY=.+|BEGIN OPENSSH PRIVATE KEY|BEGIN RSA PRIVATE KEY' -- . ':(exclude).github/workflows/ci.yml'; then
+            echo "refusing committed secret material" >&2
+            exit 1
+          fi
       - name: OSV scan (npm and cargo lockfiles)
         run: |
           docker run --rm -v "$PWD:/src:ro" -w /src ghcr.io/google/osv-scanner:latest \

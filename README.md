@@ -1,18 +1,18 @@
 # MacroStrategy
 
-Qué precio tenía un stock, ETF o commodity tokenizado en Solana respecto del último cierre de la NYSE, si el pool tenía reserva, si los emisores de la misma unidad coincidían, y si el lunes confirmó el precio anclado antes de la campana.
+Un repo, dos momentos. Cada cifra visible sale de un campo de CoinGecko. Si el dato no llegó, la pantalla muestra `—`, nunca `0`. La atribución en pantalla es `Data by Coingecko API`.
 
-Cada cifra visible sale de un campo de CoinGecko. La atribución en pantalla es `Data by Coingecko API`.
+## Antes del 1 dic 2026
 
-## Correrlo
+`api-rs`, `web`, el recorder y el oracle. A las 16:00 ET, con el mercado cerrado, y a las 09:30 ET, la web muestra cuánto se movió en Solana un stock, ETF o commodity tokenizado respecto del último cierre de la NYSE, si el pool tenía reserva, si los emisores de la misma unidad coincidían, y si el lunes confirmó el precio anclado antes de la campana.
 
 ```bash
 npm install && npm run dev
 ```
 
-`npm run dev` levanta la API de Rust (`api-rs`) con `docker compose up -d --build api` en `http://127.0.0.1:8787` y el dev server de Vite en `http://127.0.0.1:5173`, que reenvía `/api` a la API. La API de Node que estaba en `api/` se borró: sus rutas de MacroStrategy (`/catalog`, `/news`, `/community`, `/tape`, `/weekend`) ahora las sirve la API de Rust. Sin clave, las rutas que piden CoinGecko responden 503. Un activo sin punto de cierre muestra vacío, no `0`.
+`npm run dev` levanta la API de Rust con `docker compose up -d --build api` en `http://127.0.0.1:8787` y Vite en `http://127.0.0.1:5173`. La API de Node que estaba en `api/` se borró. Sin clave, las rutas que piden CoinGecko responden 503.
 
-Copiá `.env.example` a `.env` en la raíz.
+Copiá `.env.example` a `.env` en la raíz. El archivo no lleva claves.
 
 | Variable | Para qué |
 |---|---|
@@ -20,32 +20,53 @@ Copiá `.env.example` a `.env` en la raíz.
 | `COINGECKO_API_PLAN` | `pro` (Analyst o más) o `demo`. Pools y trades piden `pro`. |
 | `SOLANA_RPC_URL` | RPC del Memo. Default `https://api.devnet.solana.com`. |
 | `SOLANA_CLUSTER` | `devnet` por defecto. |
-| `SOLANA_KEYPAIR_PATH` | JSON de `solana-keygen` (array de 64 números), relativo a la raíz. No se commitea. |
+| `SOLANA_KEYPAIR_PATH` | JSON de `solana-keygen`, relativo a la raíz. No se commitea. Lo montan solo `oracle` y `anchor`. |
+| `DATABASE_URL` | Postgres de `social`. No se commitea. `social` no monta keypair. |
 
-## El fin de semana
+El recorder graba snapshots. El `oracle` compromete el finde y el resultado en devnet. `GET /weekend` responde el último finde guardado que tiene Memo; si no hay ninguno firmado, responde la mesa de sesión en vivo con `memo: null`.
 
-El plan original de la API de Node tenía tres pasos manuales: `capture` el viernes 4 dic 2026 después de las 16:00 ET, `freeze` (hash y Memo en devnet) el domingo 6, y `open` el lunes 7 después de las 09:30 ET, que agregaba `mondayOpen` y `check` en `data/ledger.json`.
+`docker compose run --rm backfill` escribe `data/backfill/weekends.json` desde precios tokenizados horarios. La API lo sirve en `/api/backfill`.
 
-`history` reconstruía los viernes cuyo lunes ya abrió, desde el chart horario de 90 días. Escribía `data/weekends/YYYY-MM-DD.json` con `reconstructed: true` y filas `anchored: false` en `data/ledger.json`. El print del finde es el último precio horario antes del lunes 09:30 ET. Esos archivos no tienen Memo. Los comandos `npm run capture`, `freeze`, `open` y `history` eran de la API de Node y ya no existen; el recorder de Rust graba snapshots y el `oracle` de Rust hace el compromiso y el resultado en devnet (ver abajo). `GET /weekend` responde el último finde guardado que tiene Memo; si no hay ninguno firmado, responde la mesa de sesión en vivo con el mismo formato de activos, `memo: null`, más `ledger` y `book`.
-
-## Qué se muestra
-
-La primera pantalla es una carta. La línea de la acción dice el precio en Solana contra el cierre de la NYSE y que el lunes lo mide. El volumen del pool no entra en esa frase. Copiar usa esa carta. El PNG y el CSV siguen en Advanced, con la tabla: Ticker, Cierre, Solana, Gap, Emisores, Reserva, Trades, Lunes. El CSV tiene una fila por activo, con `captured_at` y la URL del chart. `captured_at` es `fetchedAt` en vivo y `frozenAt` en el fin de semana.
-
-Si el finde ya tiene Memo, hay una segunda línea de pool.
+El servicio `oracle` es el único que monta el keypair de devnet (solo lectura, `KEYPAIR_DIR`). El estado es `data/oracle.json`, servido en `GET /api/oracle`. `docker compose run --rm --no-deps --entrypoint oracle oracle simulate` no envía nada. `docker compose run --rm --no-deps --entrypoint oracle oracle verify` recomputa los registros desde la cadena.
 
 La liquidez es la reserva del pool contra la reserva guardada el viernes. Si la muestra de trades no cruza el cierre, no hay conteo.
 
+El proxy público de solo lectura que usa el APK v0.1 es `https://web-production-f8c49f90.up.railway.app/api`. nginx deja pasar `GET` y `HEAD`. `social` no pasa por ese proxy.
+
+## Desde el 1 dic 2026
+
+La app Android en `mobile/` (Expo, React Native, Mobile Wallet Adapter) y el binario `social` en `api-rs`. No es una web ni un webview.
+
+La app abre en Follows. La barra es Feed, Screener, Follows, Record y Profile. Screener lee el radar. El expediente de un activo muestra el veredicto, la evidencia y el modo Pro. Desde ahí se sella una tesis de papel: Bullish, Bearish o Wait, firmada como Memo en Solana devnet y guardada por `social`. A la hora, `social` la cierra contra el precio de CoinGecko. Record muestra las tesis resueltas y la tasa del motor y de cada auditor, siempre con `N`. Una tesis resuelta muestra el sello y una tarjeta para compartir.
+
+La clave de CoinGecko no entra en el APK. La app llama a `api-rs` y a `social`.
+
+Desarrollo en el emulador, contra la API local:
+
+```bash
+./run-mobile.sh
+```
+
+Eso usa `http://10.0.2.2:8787`. Para sellar una tesis hace falta también `EXPO_PUBLIC_SOCIAL_URL` (en el emulador, `http://10.0.2.2:8790`) y `docker compose --profile social up -d --build social`.
+
+El APK de release no acepta esas URLs. `scripts/release-apk.sh` solo acepta https público: rechaza localhost, la IP del emulador, la LAN y cualquier URL con query. `EXPO_PUBLIC_API_URL` para ese APK es `https://web-production-f8c49f90.up.railway.app/api`. `EXPO_PUBLIC_SOCIAL_URL` tiene que ser el origen https de `social`, no el proxy de la web. Ese origen todavía no está publicado: nginx no deja pasar `POST`. `mobile/.env.example` lista las variables de la app y no contiene claves.
+
 ## How Coingecko API is used
 
-La clave va en el header, nunca en la URL ni en el navegador. La carta de la acción usa `GET /rwas/markets`, `GET /rwas/{id}/market_chart`, `GET /onchain/networks/solana/tokens/{mint}/pools` y `GET /onchain/networks/solana/tokens/{mint}/trades`. Cada cifra de la tabla enlaza el request. La atribución visible es `Data by Coingecko API`.
+La clave va en el header `x-cg-pro-api-key` o `x-cg-demo-api-key`, según `COINGECKO_API_PLAN`. No va en la URL, ni en el navegador, ni en el APK.
+
+En la web, la carta de la acción usa `GET /rwas/markets`, `GET /rwas/{id}/market_chart`, `GET /onchain/networks/solana/tokens/{mint}/pools` y `GET /onchain/networks/solana/tokens/{mint}/trades`. Cada cifra de la tabla enlaza el request.
+
+En la app, Screener y el expediente leen `GET /screener`, `GET /tape` y `GET /weekend` de `api-rs`. El precio sellado y el precio al vencer salen de esa misma API. `social` cierra la tesis con el punto de CoinGecko más cercano al vencimiento: `/coins/{id}/market_chart` para crypto y `/rwas/{id}/market_chart` (`tokenized_prices`) para un RWA. Fuera del horario de la NYSE, ese precio de RWA se etiqueta como proxy tokenizado, no como cierre oficial.
+
+La atribución visible, también en la tarjeta compartida, es `Data by Coingecko API`.
+
+## How Solana Mobile is used
+
+La app se creó con `npx solana-mobile@latest create` (template `expo-kit-wallet`). No corre en Expo Go: Mobile Wallet Adapter usa módulos nativos, así que hace falta un development build (`npx expo run:android`) o el APK de release.
+
+En el emulador se prueba con Fake Wallet. Connect muestra la address. Sign message firma un mensaje de prueba. Sellar una tesis arma una transacción con un Memo del programa `MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr` en devnet; la wallet la firma y la envía, y `social` vuelve a leer ese Memo antes de guardar la tesis. El cluster de la app es devnet. No hay swap ni movimiento de fondos: el único costo es el fee de devnet del Memo. La pantalla enlaza la transacción en el explorer.
 
 ## How Solana is used
 
-Los pools de Solana son la reserva de la acción. El anchor de Rust manda un Memo del programa `MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr` con el hash del finde. La pantalla enlaza esa transacción. El cluster por defecto es devnet.
-
-## Weekend backfill and oracle
-
-`docker compose run --rm backfill` writes `data/backfill/weekends.json` from hourly tokenized prices. The API serves it at `/api/backfill`.
-
-The `oracle` compose service is the only one that mounts the devnet keypair (read-only, `KEYPAIR_DIR`). It commits and resolves the weekend on devnet. State is `data/oracle.json`, served at `GET /api/oracle`. `docker compose run --rm --no-deps --entrypoint oracle oracle simulate [--day YYYY-MM-DD]` sends nothing. `docker compose run --rm --no-deps --entrypoint oracle oracle verify` recomputes the records from the chain.
+En el producto anterior al 1 dic, los pools de Solana son la reserva de la acción. El anchor de Rust manda un Memo del mismo programa con el hash del finde. La web enlaza esa transacción. El cluster por defecto es devnet.
