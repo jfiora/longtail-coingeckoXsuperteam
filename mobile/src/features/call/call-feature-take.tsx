@@ -17,7 +17,6 @@ import {
   memoForTerms,
   nowMs,
   randomNonce,
-  resultLabel,
   shownPrice,
   sideLabel,
   signedPayload,
@@ -30,12 +29,14 @@ import {
 } from '@/lib/call'
 import { SOCIAL_BASE_URL } from '@/lib/config'
 import { canonical, explorerTx } from '@/lib/verify'
+import { theme } from '@/theme/theme'
+import { ResolvedCall } from './call-feature-share'
 import { forgetCallId, readCallId, saveCallId } from './data-access/social-client'
 
-const sides: { side: CallSide; label: string }[] = [
-  { side: 'long', label: 'Long' },
-  { side: 'short', label: 'Short' },
-  { side: 'wait', label: 'Wait' },
+const sides: { side: CallSide; label: string; color: string }[] = [
+  { side: 'long', label: 'Bullish', color: theme.emerald },
+  { side: 'short', label: 'Bearish', color: theme.cobalt },
+  { side: 'wait', label: 'Wait', color: theme.neutral },
 ]
 
 type Step = 'idle' | 'memo' | 'confirm' | 'sign' | 'save'
@@ -43,8 +44,8 @@ type Step = 'idle' | 'memo' | 'confirm' | 'sign' | 'save'
 const stepText: Record<Exclude<Step, 'idle'>, string> = {
   memo: 'Approve the memo in your wallet…',
   confirm: 'Waiting for devnet…',
-  sign: 'Approve the call signature…',
-  save: 'Saving the call…',
+  sign: 'Approve the thesis signature…',
+  save: 'Saving the thesis…',
 }
 
 function Row({ label, value }: { label: string; value: string }) {
@@ -61,23 +62,9 @@ function Row({ label, value }: { label: string; value: string }) {
 function OpenCall({ call }: { call: StoredCall }) {
   return (
     <View className="gap-2">
-      <Text className="text-sm font-semibold text-neutral-900 dark:text-white">
-        {call.result ? 'Resolved call' : 'Open call'}
-      </Text>
-      {call.result ? <Row label="Result" value={resultLabel(call.result)} /> : null}
-      <Row label="Side" value={sideLabel(call.side)} />
+      <Text className="text-sm font-semibold text-neutral-900 dark:text-white">Open thesis</Text>
+      <Row label="Stance" value={sideLabel(call.side)} />
       <Row label="Sealed price" value={shownPrice(call.price)} />
-      {call.result ? (
-        <Row
-          label={call.resolveProxy ? 'Tokenized Solana price (proxy)' : 'Resolution price'}
-          value={shownPrice(call.resolvePrice)}
-        />
-      ) : null}
-      {call.resolveProxy ? (
-        <Text className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">
-          Not the official quote. The NYSE was closed, so this is the tokenized Solana print from CoinGecko.
-        </Text>
-      ) : null}
       <Row label="Taken" value={whenText(call.at)} />
       <Row label="Expires" value={whenText(call.expiresAt)} />
       <Row label="Devnet memo" value={ellipsify(call.tx, 6)} />
@@ -96,11 +83,13 @@ export function CallFeatureTake({
   price,
   note,
   rwa,
+  engine,
 }: {
   assetId: string
   price: number | null
   note: string
   rwa: boolean
+  engine: CallSide
 }) {
   const wallet = useMobileWallet()
   const { client, cluster } = useAppCluster()
@@ -139,7 +128,7 @@ export function CallFeatureTake({
     if (!account || !SOCIAL_BASE_URL || !devnet || step !== 'idle') return
     const terms = draftCall({ asset: assetId, side, price, nowMs: nowMs() })
     if (!terms) {
-      setError('No CoinGecko price, so this call cannot be sealed.')
+      setError('No CoinGecko price, so this thesis cannot be sealed.')
       return
     }
     setError(null)
@@ -160,6 +149,7 @@ export function CallFeatureTake({
         exp: Math.floor(nowMs() / 1000) + AUTH_TTL_SEC,
         tx,
         kind: rwa ? 'rwa' : 'crypto',
+        engine,
       })
       const signedBytes = await wallet.signMessages(new TextEncoder().encode(canonical(payload)))
       if (!signedBytes) throw new Error('The wallet did not return a signature.')
@@ -181,20 +171,21 @@ export function CallFeatureTake({
 
   return (
     <View className="gap-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
-      <Text className="text-base font-bold text-neutral-900 dark:text-white">Take a call</Text>
+      <Text className="text-base font-bold text-neutral-900 dark:text-white">Seal thesis</Text>
       <Text className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">{note}</Text>
       <Row label="Price to seal" value={shownPrice(price)} />
-      {visible ? <OpenCall call={visible} /> : null}
+      {visible?.result ? <ResolvedCall call={visible} /> : null}
+      {visible && !visible.result ? <OpenCall call={visible} /> : null}
       {stored.isPending && callId ? (
         <Text className="text-sm text-neutral-500 dark:text-neutral-400">Loading your call…</Text>
       ) : null}
       {!SOCIAL_BASE_URL ? (
         <Text className="text-sm text-neutral-600 dark:text-neutral-300">
-          Set EXPO_PUBLIC_SOCIAL_URL and rebuild to take a call.
+          Set EXPO_PUBLIC_SOCIAL_URL and rebuild to seal a thesis.
         </Text>
       ) : null}
       {!devnet ? (
-        <Text className="text-sm text-neutral-600 dark:text-neutral-300">Calls are devnet only.</Text>
+        <Text className="text-sm text-neutral-600 dark:text-neutral-300">Theses are devnet only.</Text>
       ) : null}
       {!account ? (
         <Pressable
@@ -212,14 +203,9 @@ export function CallFeatureTake({
           {sides.map((item) => (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Take ${item.label}`}
-              className={`flex-1 items-center rounded-xl px-3 py-3 ${
-                item.side === 'long'
-                  ? 'bg-emerald-700'
-                  : item.side === 'short'
-                    ? 'bg-rose-700'
-                    : 'bg-neutral-700'
-              } ${step !== 'idle' || !sealable || !devnet ? 'opacity-40' : ''}`}
+              accessibilityLabel={`Seal ${item.label}`}
+              className={`flex-1 items-center rounded-xl px-3 py-3 ${step !== 'idle' || !sealable || !devnet ? 'opacity-40' : ''}`}
+              style={{ backgroundColor: item.color }}
               disabled={step !== 'idle' || !sealable || !devnet}
               key={item.side}
               onPress={() => void take(item.side)}
@@ -234,7 +220,7 @@ export function CallFeatureTake({
       ) : null}
       {!sealable ? (
         <Text className="text-sm text-neutral-600 dark:text-neutral-300">
-          No CoinGecko price, so this call cannot be sealed.
+          No CoinGecko price, so this thesis cannot be sealed.
         </Text>
       ) : null}
       {error ? <Text className="text-sm text-rose-700 dark:text-rose-300">{error}</Text> : null}

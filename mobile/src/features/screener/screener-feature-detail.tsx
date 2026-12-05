@@ -4,6 +4,7 @@ import { useNavigation } from 'expo-router'
 import Animated, { FadeIn, FadeInDown, LinearTransition, useReducedMotion } from 'react-native-reanimated'
 
 import { CallFeatureTake } from '@/features/call/call-feature-take'
+import { FollowFeature } from '@/features/follow/follow-feature'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import type { ScreenerRow, SessionAsset } from '@/lib/api-types'
 import { EMPTY, compactUsd, plain, reserveUsd, shortAddress, signed, usd } from '@/lib/format'
@@ -213,8 +214,11 @@ function Detail({ row, fetchedAt, updatedAt }: { row: ScreenerRow; fetchedAt: st
         </Animated.View>
       ) : null}
 
+      <FollowFeature assetId={row.id} />
+
       <CallFeatureTake
         assetId={row.id}
+        engine={row.side === 'long' || row.side === 'short' ? row.side : 'wait'}
         note={
           row.universe === 'rwa'
             ? 'Paper call for 1 hour. The sealed price is the tokenized CoinGecko print, a proxy for the stock, not the official quote. No funds move.'

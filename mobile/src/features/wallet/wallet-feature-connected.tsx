@@ -23,7 +23,7 @@ export function WalletFeatureConnected({
       <WalletFeatureAccount account={account} disconnect={wallet.disconnect} />
       <WalletFeatureSignMessage address={account.address} signMessages={wallet.signMessages} />
       <WalletFeatureBalance account={account} />
-      <Link asChild href="./activity">
+      <Link asChild href="/settings/activity">
         <Button variant="outline">
           <View className="flex-row items-center justify-center gap-2">
             <Ionicons color={tintColor} name="time-outline" size={18} />

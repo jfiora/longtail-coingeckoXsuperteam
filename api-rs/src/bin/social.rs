@@ -26,11 +26,20 @@ async fn main() {
     let state = social::Social::postgres(store, &rpc, max);
     let worker = std::sync::Arc::clone(&state);
     tokio::spawn(async move {
+        let mut ticks: u32 = 0;
         loop {
             match worker.resolve_due().await {
                 Ok(closed) if closed > 0 => println!("social: resolved {closed}"),
                 Ok(_) => {}
                 Err(()) => eprintln!("social: resolve failed"),
+            }
+            ticks = ticks.wrapping_add(1);
+            if ticks % 4 == 0 {
+                match worker.notify_shifts().await {
+                    Ok(sent) if sent > 0 => println!("social: notified {sent}"),
+                    Ok(_) => {}
+                    Err(()) => eprintln!("social: notify failed"),
+                }
             }
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         }

@@ -88,6 +88,27 @@ export type TapeBody = {
   reading: TapeReading
 }
 
+export type NewsHeadline = {
+  title: string
+  url: string
+  source: string
+  postedAt: string
+}
+
+export type NewsMood = {
+  verdict: 'fomo' | 'fud' | 'neutral'
+  index: number
+  words: string[]
+  up: number
+  down: number
+  total: number
+}
+
+export type NewsResponse = {
+  headlines: NewsHeadline[]
+  mood: NewsMood
+}
+
 export type SessionAsset = {
   id: string
   ticker: string
