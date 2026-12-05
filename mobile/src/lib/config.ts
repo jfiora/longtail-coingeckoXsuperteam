@@ -1,5 +1,7 @@
+// Keep in step with scripts/release-urls.mjs (the release APK preflight).
 // The API base URL comes from the build environment (EXPO_PUBLIC_API_URL), never from source.
 // It must point at a public api-rs deployment; no CoinGecko key is ever sent from the app.
+// A release build drops cleartext and loopback origins, so the APK cannot point at localhost.
 
 export function normalizeBaseUrl(raw: string | null | undefined): string | null {
   const value = raw?.trim()
@@ -15,11 +17,40 @@ export function normalizeBaseUrl(raw: string | null | undefined): string | null 
   return `${url.origin}${url.pathname}`.replace(/\/+$/, '')
 }
 
+// True for emulator, LAN, and localhost names. A release APK must not ship these.
+export function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true
+  if (host === '::1' || host === '0.0.0.0') return true
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (!match) return false
+  const parts = match.slice(1).map(Number)
+  if (parts.some((part) => part > 255)) return false
+  const [a, b] = parts
+  if (a === 0 || a === 10 || a === 127) return true
+  if (a === 192 && b === 168) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  return false
+}
+
+// `release` is true for a store/release APK. Dev builds still accept the emulator's cleartext URL.
+export function releaseBaseUrl(raw: string | null | undefined, release: boolean): string | null {
+  const normalized = normalizeBaseUrl(raw)
+  if (!normalized || !release) return normalized
+  const url = new URL(normalized)
+  if (url.protocol !== 'https:') return null
+  if (isPrivateHost(url.hostname)) return null
+  return normalized
+}
+
 export function apiUrl(base: string, path: string): string {
   return `${base}${path.startsWith('/') ? path : `/${path}`}`
 }
 
+// Expo sets __DEV__. Node (unit tests) does not, and that path is treated as a release check.
+const releaseBuild = typeof __DEV__ === 'undefined' || !__DEV__
+
 // Expo inlines EXPO_PUBLIC_* at build time only with this exact dotted access.
-export const API_BASE_URL = normalizeBaseUrl(process.env.EXPO_PUBLIC_API_URL)
+export const API_BASE_URL = releaseBaseUrl(process.env.EXPO_PUBLIC_API_URL, releaseBuild)
 // social accepts POST /calls. It is a different origin from the GET-only web proxy.
-export const SOCIAL_BASE_URL = normalizeBaseUrl(process.env.EXPO_PUBLIC_SOCIAL_URL)
+export const SOCIAL_BASE_URL = releaseBaseUrl(process.env.EXPO_PUBLIC_SOCIAL_URL, releaseBuild)
