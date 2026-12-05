@@ -1,22 +1,42 @@
 import { Text, View } from 'react-native'
 
-import type { Badge } from '@/lib/screener'
+import type { Stance } from '@/lib/verdict'
+import { fonts, stanceTone, theme } from '@/theme/theme'
 
-const styles: Record<Badge, string> = {
-  LONG: 'bg-emerald-100 dark:bg-emerald-950',
-  SHORT: 'bg-rose-100 dark:bg-rose-950',
-  WAIT: 'bg-neutral-200 dark:bg-neutral-800',
-}
-const text: Record<Badge, string> = {
-  LONG: 'text-emerald-800 dark:text-emerald-300',
-  SHORT: 'text-rose-800 dark:text-rose-300',
-  WAIT: 'text-neutral-700 dark:text-neutral-300',
-}
-
-export function ScreenerUiBadge({ badge }: { badge: Badge }) {
+export function ScreenerUiBadge({ stance }: { stance: Stance }) {
+  const tone = stanceTone[stance]
   return (
-    <View accessibilityLabel={`Signal ${badge}`} className={`rounded-md px-2 py-0.5 ${styles[badge]}`}>
-      <Text className={`text-xs font-bold tracking-wide ${text[badge]}`}>{badge}</Text>
+    <View accessibilityLabel={`Verdict ${stance}`} style={[styles.chip, { backgroundColor: tone.bg }]}>
+      <Text style={[styles.label, { color: tone.fg }]}>{stance}</Text>
     </View>
   )
 }
+
+export function ScreenerUiContext({ label }: { label: string }) {
+  const alert = /Thin|Off-hours|Spot|No tape/.test(label)
+  const confirmed = label === 'Pool confirmed'
+  const fg = alert ? theme.amber : confirmed ? theme.emerald : theme.neutral
+  const bg = alert ? theme.amberTint : confirmed ? theme.emeraldTint : theme.neutralTint
+  return (
+    <View style={[styles.chip, { backgroundColor: bg, flexShrink: 1 }]}>
+      <Text style={[styles.context, { color: fg }]}>{label}</Text>
+    </View>
+  )
+}
+
+const styles = {
+  chip: {
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  label: {
+    fontFamily: fonts.sansBold,
+    fontSize: 11,
+    letterSpacing: 0.4,
+  },
+  context: {
+    fontFamily: fonts.sansSemi,
+    fontSize: 11,
+  },
+} as const

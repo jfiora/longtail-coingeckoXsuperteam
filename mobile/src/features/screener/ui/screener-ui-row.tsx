@@ -1,43 +1,103 @@
 import { Link } from 'expo-router'
 import { Pressable, Text, View } from 'react-native'
+import Animated, { FadeIn, FadeInUp, useReducedMotion } from 'react-native-reanimated'
 
 import type { ScreenerRow } from '@/lib/api-types'
-import { badgeOf, convictionText, moveOf, priceText } from '@/lib/screener'
-import { ScreenerUiBadge } from './screener-ui-badge'
+import { moveOf, priceText } from '@/lib/screener'
+import { buildVerdict } from '@/lib/verdict'
+import { fonts, theme } from '@/theme/theme'
+import { ScreenerUiBadge, ScreenerUiContext } from './screener-ui-badge'
 
-const moveColor = {
-  up: 'text-emerald-700 dark:text-emerald-400',
-  down: 'text-rose-700 dark:text-rose-400',
-  flat: 'text-neutral-700 dark:text-neutral-300',
-  none: 'text-neutral-400 dark:text-neutral-500',
+const moveTone = {
+  up: theme.emerald,
+  down: theme.cobalt,
+  flat: theme.neutral,
+  none: theme.muted,
 } as const
 
-export function ScreenerUiRow({ row }: { row: ScreenerRow }) {
+export function ScreenerUiVerdictCard({
+  row,
+  featured = false,
+  index = 0,
+}: {
+  row: ScreenerRow
+  featured?: boolean
+  index?: number
+}) {
+  const reduced = useReducedMotion()
+  const verdict = buildVerdict(row)
   const move = moveOf(row)
+  const caption = row.universe === 'rwa' ? 'Tokenized proxy' : row.source === 'coingecko-spot' ? 'Spot proxy' : null
+  const entering = featured ? (reduced ? FadeIn.duration(150) : FadeInUp.duration(240).delay(index * 45)) : undefined
+
   return (
     <Link asChild href={{ pathname: '/screener/[id]', params: { id: row.id } }}>
-      <Pressable
-        accessibilityRole="button"
-        className="flex-row items-center gap-3 border-b border-neutral-200 py-3 dark:border-neutral-800"
-      >
-        <View className="flex-1 gap-1">
-          <View className="flex-row items-center gap-2">
-            <Text className="text-base font-bold text-neutral-900 dark:text-white">{row.ticker}</Text>
-            <ScreenerUiBadge badge={badgeOf(row)} />
-            <Text className="text-xs text-neutral-500 dark:text-neutral-400">{row.assetType}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${row.ticker}. ${verdict.headline}`}>
+        <Animated.View entering={entering} style={styles.card}>
+          <View style={styles.top}>
+            <View style={styles.identity}>
+              <Text style={styles.ticker}>{row.ticker}</Text>
+              <Text numberOfLines={1} style={styles.name}>
+                {row.name}
+              </Text>
+            </View>
+            <View style={styles.figures}>
+              <Text style={styles.price}>{priceText(row)}</Text>
+              <Text style={[styles.move, { color: moveTone[move.direction] }]}>
+                {row.universe === 'rwa' ? 'Gap ' : '24h '}
+                {move.value}
+              </Text>
+              {caption ? (
+                <Text numberOfLines={1} style={styles.proxy}>
+                  {caption}
+                </Text>
+              ) : null}
+            </View>
           </View>
-          <Text className="text-xs text-neutral-500 dark:text-neutral-400" numberOfLines={1}>
-            {row.name} · Conviction {convictionText(row)}
+          <View style={styles.badges}>
+            <ScreenerUiBadge stance={verdict.stance} />
+            <ScreenerUiContext label={verdict.context} />
+          </View>
+          <Text numberOfLines={2} style={styles.action}>
+            {verdict.watchNow}
           </Text>
-        </View>
-        <View className="items-end gap-1">
-          <Text className="text-sm font-semibold text-neutral-900 dark:text-white">{priceText(row)}</Text>
-          <Text className={`text-xs ${moveColor[move.direction]}`}>
-            {row.universe === 'rwa' ? 'Gap ' : '24h '}
-            {move.value}
-          </Text>
-        </View>
+        </Animated.View>
       </Pressable>
     </Link>
   )
+}
+
+const styles = {
+  card: {
+    backgroundColor: theme.card,
+    borderColor: theme.border,
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 10,
+    marginBottom: 10,
+    padding: 16,
+  },
+  top: {
+    flexDirection: 'row' as const,
+    gap: 12,
+    justifyContent: 'space-between' as const,
+  },
+  identity: { flex: 1, gap: 2 },
+  ticker: { color: theme.ink, fontFamily: fonts.sansBold, fontSize: 18 },
+  name: { color: theme.slate, fontFamily: fonts.sans, fontSize: 13 },
+  figures: { alignItems: 'flex-end' as const, gap: 2, maxWidth: '46%' as const },
+  price: {
+    color: theme.ink,
+    fontFamily: fonts.monoMedium,
+    fontSize: 16,
+    fontVariant: ['tabular-nums'] as const,
+  },
+  move: {
+    fontFamily: fonts.mono,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'] as const,
+  },
+  proxy: { color: theme.muted, fontFamily: fonts.sans, fontSize: 10 },
+  badges: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 6 },
+  action: { color: theme.slate, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18 },
 }

@@ -37,7 +37,7 @@
             "image": "./assets/images/splash-icon.png",
             "imageWidth": 76
           },
-          "backgroundColor": "#208AEF"
+          "backgroundColor": "#F7F6F3"
         }
       ],
       "expo-status-bar",
@@ -45,7 +45,7 @@
     ],
     "scheme": "macrostrategy",
     "slug": "macrostrategy",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "light",
     "web": {
       "favicon": "./assets/images/favicon.png",
       "output": "static"
