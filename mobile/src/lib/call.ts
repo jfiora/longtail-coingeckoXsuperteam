@@ -85,7 +85,7 @@ export function termsJson(terms: CallTerms): Json {
 
 export function signedPayload(
   terms: CallTerms,
-  extra: { nonce: string; exp: number; tx: string; kind?: CallKind },
+  extra: { nonce: string; exp: number; tx: string; kind?: CallKind; engine?: CallSide },
 ): Json {
   const payload: Json = {
     asset: terms.asset,
@@ -99,6 +99,7 @@ export function signedPayload(
     v: 1,
   }
   if (extra.kind) payload.kind = extra.kind
+  if (extra.engine) payload.engine = extra.engine
   return payload
 }
 
@@ -120,15 +121,15 @@ export function shownPrice(price: number | null | undefined): string {
 }
 
 export function sideLabel(side: string | null | undefined): string {
-  if (side === 'long') return 'Long'
-  if (side === 'short') return 'Short'
+  if (side === 'long') return 'Bullish'
+  if (side === 'short') return 'Bearish'
   if (side === 'wait') return 'Wait'
   return EMPTY
 }
 
 export function resultLabel(result: string | null | undefined): string {
-  if (result === 'win') return 'Win'
-  if (result === 'loss') return 'Loss'
+  if (result === 'win') return 'Confirmed'
+  if (result === 'loss') return 'Missed'
   if (result === 'flat') return 'Flat'
   return EMPTY
 }

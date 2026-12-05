@@ -5,6 +5,10 @@
 //!
 //! Once the hour is up, `resolve_due` reads the CoinGecko print at expiry and stores win, loss,
 //! or flat. A call that has not expired stays open. A missing CoinGecko price is left open.
+//!
+//! `GET /feed` and `GET /leaderboard` publish only resolved calls. A hit rate is always paired
+//! with N. `POST /push-token` stores an Expo token or a follow, under the same wallet signature,
+//! nonce, and rate limit as a call. `notify_shifts` pushes only when a followed asset leaves WAIT.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -46,7 +50,9 @@ const PAYLOAD_KEYS: &[&str] = &[
     "v",
 ];
 
-const CALL_COLUMNS: &str = "id, address, asset, side, price, taken_at, expires_at, tx_signature, memo, kind, result, resolve_price, resolve_proxy";
+const CALL_COLUMNS: &str = "id, address, asset, side, price, taken_at, expires_at, tx_signature, memo, kind, result, resolve_price, resolve_proxy, engine_side, engine_result";
+
+const PUSH_KEYS: &[&str] = &["asset", "exp", "nonce", "op", "token", "v"];
 
 const SCHEMA: &str = "\
 CREATE TABLE IF NOT EXISTS social_nonces (\
@@ -72,7 +78,22 @@ CREATE TABLE IF NOT EXISTS social_calls (\
 ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'crypto';\
 ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS result TEXT;\
 ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS resolve_price TEXT;\
-ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS resolve_proxy BOOLEAN NOT NULL DEFAULT FALSE;";
+ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS resolve_proxy BOOLEAN NOT NULL DEFAULT FALSE;\
+ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS engine_side TEXT;\
+ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS engine_result TEXT;\
+CREATE TABLE IF NOT EXISTS social_push_tokens (\
+    address TEXT PRIMARY KEY,\
+    token TEXT NOT NULL\
+);\
+CREATE TABLE IF NOT EXISTS social_follows (\
+    address TEXT NOT NULL,\
+    asset TEXT NOT NULL,\
+    PRIMARY KEY (address, asset)\
+);\
+CREATE TABLE IF NOT EXISTS social_signals (\
+    asset TEXT PRIMARY KEY,\
+    side TEXT NOT NULL\
+);";
 
 #[derive(Clone)]
 struct Call {
@@ -89,6 +110,22 @@ struct Call {
     result: Option<String>,
     resolve_price: Option<String>,
     resolve_proxy: bool,
+    engine_side: Option<String>,
+    engine_result: Option<String>,
+}
+
+struct Watch {
+    asset: String,
+    token: Option<String>,
+}
+
+struct PushCmd {
+    address: String,
+    nonce: String,
+    exp: i64,
+    op: String,
+    asset: String,
+    token: String,
 }
 
 #[derive(Debug)]
@@ -141,7 +178,25 @@ trait CallStore: Send + Sync {
         result: &'a str,
         price: &'a str,
         proxy: bool,
+        engine_result: Option<&'a str>,
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
+    fn resolved<'a>(&'a self) -> BoxFuture<'a, Result<Vec<Call>, StoreError>>;
+    fn apply_push<'a>(&'a self, cmd: &'a PushCmd) -> BoxFuture<'a, Result<(), StoreError>>;
+    fn follows<'a>(&'a self) -> BoxFuture<'a, Result<Vec<Watch>, StoreError>>;
+    fn signal_of<'a>(&'a self, asset: &'a str) -> BoxFuture<'a, Result<Option<String>, StoreError>>;
+    fn remember_signal<'a>(
+        &'a self,
+        asset: &'a str,
+        side: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+}
+
+trait Signals: Send + Sync {
+    fn sides<'a>(&'a self) -> BoxFuture<'a, Option<HashMap<String, String>>>;
+}
+
+trait Push: Send + Sync {
+    fn send<'a>(&'a self, token: &'a str, title: &'a str, body: &'a str) -> BoxFuture<'a, bool>;
 }
 
 trait Chain: Send + Sync {
@@ -210,6 +265,8 @@ pub struct Social {
     store: Arc<dyn CallStore>,
     chain: Arc<dyn Chain>,
     quotes: Arc<dyn Quotes>,
+    signals: Arc<dyn Signals>,
+    pusher: Arc<dyn Push>,
     limiter: Mutex<Limiter>,
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
     max_hits: u32,
@@ -221,6 +278,8 @@ impl Social {
             store: Arc::new(store),
             chain: Arc::new(DevnetChain::new(rpc)),
             quotes: Arc::new(CgQuotes { cg: Cg::live() }),
+            signals: Arc::new(ScreenerSignals { cg: Cg::live() }),
+            pusher: Arc::new(ExpoPush),
             limiter: Mutex::new(Limiter::new()),
             now: Arc::new(Timestamp::now),
             max_hits: max_hits.clamp(1, 600),
@@ -256,9 +315,13 @@ impl Social {
                 continue;
             };
             let outcome = resolve::judge(&call.side, sealed, quote.price);
+            let engine = call
+                .engine_side
+                .as_deref()
+                .map(|side| resolve::judge(side, sealed, quote.price).as_str());
             if self
                 .store
-                .close(&call.id, outcome.as_str(), &printed, quote.proxy)
+                .close(&call.id, outcome.as_str(), &printed, quote.proxy, engine)
                 .await
                 .unwrap_or(false)
             {
@@ -266,6 +329,57 @@ impl Social {
             }
         }
         Ok(closed)
+    }
+
+    /// Notify followers when an asset leaves WAIT for LONG or SHORT. The first reading is stored and not sent.
+    pub async fn notify_shifts(&self) -> Result<usize, ()> {
+        let watches = self.store.follows().await.map_err(|_| ())?;
+        if watches.is_empty() {
+            return Ok(0);
+        }
+        let Some(sides) = self.signals.sides().await else {
+            return Ok(0);
+        };
+        let mut assets = Vec::new();
+        for watch in &watches {
+            if !assets.iter().any(|asset: &String| asset == &watch.asset) {
+                assets.push(watch.asset.clone());
+            }
+        }
+        let mut sent = 0usize;
+        for asset in assets {
+            let Some(current) = sides.get(&asset) else {
+                continue;
+            };
+            if !matches!(current.as_str(), "long" | "short" | "wait") {
+                continue;
+            }
+            let previous = self.store.signal_of(&asset).await.map_err(|_| ())?;
+            let fire = crate::track::leaves_wait(previous.as_deref(), current);
+            self.store
+                .remember_signal(&asset, current)
+                .await
+                .map_err(|_| ())?;
+            if !fire {
+                continue;
+            }
+            let Some((title, body)) = crate::track::alert_text(&asset, current) else {
+                continue;
+            };
+            for watch in watches.iter().filter(|watch| watch.asset == asset) {
+                let Some(token) = watch
+                    .token
+                    .as_deref()
+                    .filter(|token| crate::track::valid_expo_token(token))
+                else {
+                    continue;
+                };
+                if self.pusher.send(token, &title, &body).await {
+                    sent += 1;
+                }
+            }
+        }
+        Ok(sent)
     }
 
     fn clock(&self) -> Timestamp {
@@ -283,6 +397,9 @@ pub fn router(state: Arc<Social>) -> Router {
         .route("/health", get(health))
         .route("/calls", post(create_call))
         .route("/calls/{id}", get(get_call))
+        .route("/feed", get(get_feed))
+        .route("/leaderboard", get(get_leaderboard))
+        .route("/push-token", post(post_push))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(state)
 }
@@ -376,9 +493,93 @@ fn call_json(call: &Call) -> Value {
         "result": call.result.as_deref().map(Value::from).unwrap_or(Value::Null),
         "resolvePrice": resolve_price,
         "resolveProxy": call.resolve_proxy,
+        "engine": call.engine_side.as_deref().map(Value::from).unwrap_or(Value::Null),
+        "engineResult": call
+            .engine_result
+            .as_deref()
+            .map(Value::from)
+            .unwrap_or(Value::Null),
         "cluster": "devnet",
         "paper": true,
     })
+}
+
+async fn get_feed(
+    State(state): State<Arc<Social>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    if !allow_ip(&state, peer, &headers) {
+        return reject(Reject::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests.",
+        ));
+    }
+    match state.store.resolved().await {
+        Ok(calls) => Json(json!({
+            "calls": calls.iter().map(call_json).collect::<Vec<_>>()
+        }))
+        .into_response(),
+        Err(_) => reject(Reject::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The call service is unavailable.",
+        )),
+    }
+}
+
+async fn get_leaderboard(
+    State(state): State<Arc<Social>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    if !allow_ip(&state, peer, &headers) {
+        return reject(Reject::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests.",
+        ));
+    }
+    match state.store.resolved().await {
+        Ok(calls) => {
+            let rows = calls
+                .into_iter()
+                .filter_map(|call| {
+                    Some(crate::track::Tally {
+                        address: call.address,
+                        result: call.result?,
+                        engine_result: call.engine_result,
+                    })
+                })
+                .collect::<Vec<_>>();
+            Json(crate::track::leaderboard(&rows)).into_response()
+        }
+        Err(_) => reject(Reject::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The call service is unavailable.",
+        )),
+    }
+}
+
+async fn post_push(
+    State(state): State<Arc<Social>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> axum::response::Response {
+    if !allow_ip(&state, peer, &headers) {
+        return reject(Reject::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests.",
+        ));
+    }
+    match state.register_push(&body).await {
+        Ok(()) => (StatusCode::CREATED, Json(json!({ "ok": true }))).into_response(),
+        Err(reason) => reject(reason),
+    }
+}
+
+fn allow_ip(state: &Social, peer: SocketAddr, headers: &HeaderMap) -> bool {
+    let ip = client_ip(peer, headers);
+    state.allow(&format!("ip:{ip}"))
 }
 
 fn positive_number(text: &str) -> Value {
@@ -426,6 +627,8 @@ impl Social {
             result: None,
             resolve_price: None,
             resolve_proxy: false,
+            engine_side: checked.engine,
+            engine_result: None,
         };
         self.store
             .insert(&call, &checked.nonce, checked.exp)
@@ -444,6 +647,25 @@ impl Social {
             })?;
         Ok(call)
     }
+
+    async fn register_push(&self, body: &Value) -> Result<(), Reject> {
+        let (address, signature, payload) = split(body)?;
+        let cmd = check_push(&payload, self.clock(), address.clone())?;
+        verify_wallet(&address, &signature, &payload)?;
+        if !self.allow(&format!("addr:{address}")) {
+            return Err(Reject::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many requests.",
+            ));
+        }
+        self.store.apply_push(&cmd).await.map_err(|err| match err {
+            StoreError::Nonce => Reject::new(StatusCode::CONFLICT, "That nonce was already used."),
+            StoreError::Tx | StoreError::Unavailable => Reject::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The call service is unavailable.",
+            ),
+        })
+    }
 }
 
 struct Checked {
@@ -457,6 +679,7 @@ struct Checked {
     nonce: String,
     exp: i64,
     kind: String,
+    engine: Option<String>,
 }
 
 fn split(body: &Value) -> Result<(String, String, Value), Reject> {
@@ -492,10 +715,19 @@ fn check_payload(payload: &Value, now: Timestamp) -> Result<Checked, Reject> {
         .as_object()
         .ok_or_else(|| Reject::bad("The payload is not valid."))?;
     let has_kind = obj.contains_key("kind");
-    let expected = PAYLOAD_KEYS.len() + usize::from(has_kind);
+    let has_engine = obj.contains_key("engine");
+    let expected = PAYLOAD_KEYS.len() + usize::from(has_kind) + usize::from(has_engine);
     if obj.len() != expected || PAYLOAD_KEYS.iter().any(|key| !obj.contains_key(*key)) {
         return Err(Reject::bad("The payload is not valid."));
     }
+    let engine = if has_engine {
+        match payload["engine"].as_str() {
+            Some(side @ ("long" | "short" | "wait")) => Some(side.to_string()),
+            _ => return Err(Reject::bad("The payload is not valid.")),
+        }
+    } else {
+        None
+    };
     let kind = if has_kind {
         match payload["kind"].as_str() {
             Some(kind @ ("crypto" | "rwa")) => kind.to_string(),
@@ -580,6 +812,68 @@ fn check_payload(payload: &Value, now: Timestamp) -> Result<Checked, Reject> {
         nonce: nonce.to_string(),
         exp,
         kind,
+        engine,
+    })
+}
+
+fn check_push(payload: &Value, now: Timestamp, address: String) -> Result<PushCmd, Reject> {
+    let obj = payload
+        .as_object()
+        .ok_or_else(|| Reject::bad("The payload is not valid."))?;
+    if obj.len() != PUSH_KEYS.len() || PUSH_KEYS.iter().any(|key| !obj.contains_key(*key)) {
+        return Err(Reject::bad("The payload is not valid."));
+    }
+    if payload["v"].as_i64() != Some(1) {
+        return Err(Reject::bad("The payload is not valid."));
+    }
+    let op = payload["op"]
+        .as_str()
+        .ok_or_else(|| Reject::bad("The payload is not valid."))?;
+    if !matches!(op, "register" | "follow" | "unfollow") {
+        return Err(Reject::bad("The payload is not valid."));
+    }
+    let asset = payload["asset"]
+        .as_str()
+        .ok_or_else(|| Reject::bad("The payload is not valid."))?;
+    let token = payload["token"]
+        .as_str()
+        .ok_or_else(|| Reject::bad("The payload is not valid."))?;
+    match op {
+        "register" => {
+            if !asset.is_empty() || !crate::track::valid_expo_token(token) {
+                return Err(Reject::bad("The payload is not valid."));
+            }
+        }
+        "follow" | "unfollow" => {
+            if !token.is_empty() || !valid_asset(asset) {
+                return Err(Reject::bad("The payload is not valid."));
+            }
+        }
+        _ => return Err(Reject::bad("The payload is not valid.")),
+    }
+    let nonce = payload["nonce"]
+        .as_str()
+        .ok_or_else(|| Reject::bad("The payload is not valid."))?;
+    if !(16..=64).contains(&nonce.len()) || !nonce.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(Reject::bad("The payload is not valid."));
+    }
+    let exp = payload["exp"]
+        .as_i64()
+        .ok_or_else(|| Reject::bad("The payload is not valid."))?;
+    let now_sec = now.as_second();
+    if exp <= now_sec {
+        return Err(Reject::bad("The payload has expired."));
+    }
+    if exp > now_sec + AUTH_MAX_SECS {
+        return Err(Reject::bad("The payload expiry is too far ahead."));
+    }
+    Ok(PushCmd {
+        address,
+        nonce: nonce.to_string(),
+        exp,
+        op: op.to_string(),
+        asset: asset.to_string(),
+        token: token.to_string(),
     })
 }
 
@@ -824,8 +1118,8 @@ impl CallStore for PgStore {
                 }
             })?;
             tx.execute(
-                "INSERT INTO social_calls (id, address, asset, side, price, taken_at, expires_at, tx_signature, memo, kind, result, resolve_price, resolve_proxy) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
-                &[&call.id, &call.address, &call.asset, &call.side, &call.price, &call.at, &call.expires_at, &call.tx, &call.memo, &call.kind, &call.result, &call.resolve_price, &call.resolve_proxy],
+                "INSERT INTO social_calls (id, address, asset, side, price, taken_at, expires_at, tx_signature, memo, kind, result, resolve_price, resolve_proxy, engine_side, engine_result) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+                &[&call.id, &call.address, &call.asset, &call.side, &call.price, &call.at, &call.expires_at, &call.tx, &call.memo, &call.kind, &call.result, &call.resolve_price, &call.resolve_proxy, &call.engine_side, &call.engine_result],
             )
             .await
             .map_err(|err| if is_unique(&err) { StoreError::Tx } else { StoreError::Unavailable })?;
@@ -870,17 +1164,130 @@ impl CallStore for PgStore {
         result: &'a str,
         price: &'a str,
         proxy: bool,
+        engine_result: Option<&'a str>,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         Box::pin(async move {
+            let engine = engine_result.map(str::to_string);
             let client = self.client.lock().await;
             let updated = client
                 .execute(
-                    "UPDATE social_calls SET result = $2, resolve_price = $3, resolve_proxy = $4 WHERE id = $1 AND result IS NULL",
-                    &[&id, &result, &price, &proxy],
+                    "UPDATE social_calls SET result = $2, resolve_price = $3, resolve_proxy = $4, engine_result = $5 WHERE id = $1 AND result IS NULL",
+                    &[&id, &result, &price, &proxy, &engine],
                 )
                 .await
                 .map_err(|_| StoreError::Unavailable)?;
             Ok(updated == 1)
+        })
+    }
+
+    fn resolved<'a>(&'a self) -> BoxFuture<'a, Result<Vec<Call>, StoreError>> {
+        Box::pin(async move {
+            let client = self.client.lock().await;
+            let rows = client
+                .query(
+                    &format!(
+                        "SELECT {CALL_COLUMNS} FROM social_calls WHERE result IS NOT NULL ORDER BY expires_at DESC LIMIT 100"
+                    ),
+                    &[],
+                )
+                .await
+                .map_err(|_| StoreError::Unavailable)?;
+            Ok(rows.iter().map(call_from_row).collect())
+        })
+    }
+
+    fn apply_push<'a>(&'a self, cmd: &'a PushCmd) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let mut client = self.client.lock().await;
+            let tx = client
+                .transaction()
+                .await
+                .map_err(|_| StoreError::Unavailable)?;
+            tx.execute(
+                "INSERT INTO social_nonces (nonce, address, exp) VALUES ($1, $2, $3)",
+                &[&cmd.nonce, &cmd.address, &cmd.exp],
+            )
+            .await
+            .map_err(|err| {
+                if is_unique(&err) {
+                    StoreError::Nonce
+                } else {
+                    StoreError::Unavailable
+                }
+            })?;
+            let stored = match cmd.op.as_str() {
+                "register" => tx
+                    .execute(
+                        "INSERT INTO social_push_tokens (address, token) VALUES ($1, $2) ON CONFLICT (address) DO UPDATE SET token = EXCLUDED.token",
+                        &[&cmd.address, &cmd.token],
+                    )
+                    .await,
+                "follow" => tx
+                    .execute(
+                        "INSERT INTO social_follows (address, asset) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+                        &[&cmd.address, &cmd.asset],
+                    )
+                    .await,
+                "unfollow" => tx
+                    .execute(
+                        "DELETE FROM social_follows WHERE address = $1 AND asset = $2",
+                        &[&cmd.address, &cmd.asset],
+                    )
+                    .await,
+                _ => return Err(StoreError::Unavailable),
+            };
+            stored.map_err(|_| StoreError::Unavailable)?;
+            tx.commit().await.map_err(|_| StoreError::Unavailable)?;
+            Ok(())
+        })
+    }
+
+    fn follows<'a>(&'a self) -> BoxFuture<'a, Result<Vec<Watch>, StoreError>> {
+        Box::pin(async move {
+            let client = self.client.lock().await;
+            let rows = client
+                .query(
+                    "SELECT f.asset, t.token FROM social_follows f LEFT JOIN social_push_tokens t ON t.address = f.address",
+                    &[],
+                )
+                .await
+                .map_err(|_| StoreError::Unavailable)?;
+            Ok(rows
+                .iter()
+                .map(|row| Watch {
+                    asset: row.get(0),
+                    token: row.get(1),
+                })
+                .collect())
+        })
+    }
+
+    fn signal_of<'a>(&'a self, asset: &'a str) -> BoxFuture<'a, Result<Option<String>, StoreError>> {
+        Box::pin(async move {
+            let client = self.client.lock().await;
+            let row = client
+                .query_opt("SELECT side FROM social_signals WHERE asset = $1", &[&asset])
+                .await
+                .map_err(|_| StoreError::Unavailable)?;
+            Ok(row.map(|row| row.get(0)))
+        })
+    }
+
+    fn remember_signal<'a>(
+        &'a self,
+        asset: &'a str,
+        side: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let client = self.client.lock().await;
+            client
+                .execute(
+                    "INSERT INTO social_signals (asset, side) VALUES ($1, $2) ON CONFLICT (asset) DO UPDATE SET side = EXCLUDED.side",
+                    &[&asset, &side],
+                )
+                .await
+                .map_err(|_| StoreError::Unavailable)?;
+            Ok(())
         })
     }
 }
@@ -900,6 +1307,72 @@ fn call_from_row(row: &tokio_postgres::Row) -> Call {
         result: row.get(10),
         resolve_price: row.get(11),
         resolve_proxy: row.get(12),
+        engine_side: row.get(13),
+        engine_result: row.get(14),
+    }
+}
+
+struct ScreenerSignals {
+    cg: Cg,
+}
+
+impl Signals for ScreenerSignals {
+    fn sides<'a>(&'a self) -> BoxFuture<'a, Option<HashMap<String, String>>> {
+        Box::pin(async move {
+            let built = crate::screener::build_screener(&self.cg, crate::screener::Universe::All)
+                .await
+                .ok()?;
+            let mut map = HashMap::new();
+            for row in built.rows {
+                let side = row.side.unwrap_or("wait");
+                if matches!(side, "long" | "short" | "wait") {
+                    map.insert(row.id, side.to_string());
+                }
+            }
+            Some(map)
+        })
+    }
+}
+
+struct ExpoPush;
+
+impl Push for ExpoPush {
+    fn send<'a>(&'a self, token: &'a str, title: &'a str, body: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new());
+            match client
+                .post("https://exp.host/--/api/v2/push/send")
+                .json(&json!({ "to": token, "title": title, "body": body }))
+                .send()
+                .await
+            {
+                Ok(response) => response.status().is_success(),
+                Err(_) => false,
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+struct QuietSignals;
+
+#[cfg(test)]
+impl Signals for QuietSignals {
+    fn sides<'a>(&'a self) -> BoxFuture<'a, Option<HashMap<String, String>>> {
+        Box::pin(async { Some(HashMap::new()) })
+    }
+}
+
+#[cfg(test)]
+struct QuietPush;
+
+#[cfg(test)]
+impl Push for QuietPush {
+    fn send<'a>(&'a self, _token: &'a str, _title: &'a str, _body: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
     }
 }
 
@@ -983,6 +1456,9 @@ mod tests {
         nonces: HashSet<String>,
         txs: HashSet<String>,
         calls: HashMap<String, Call>,
+        tokens: HashMap<String, String>,
+        follows: HashSet<(String, String)>,
+        signals: HashMap<String, String>,
     }
 
     impl CallStore for MemoryStore {
@@ -1034,6 +1510,7 @@ mod tests {
             result: &'a str,
             price: &'a str,
             proxy: bool,
+            engine_result: Option<&'a str>,
         ) -> BoxFuture<'a, Result<bool, StoreError>> {
             Box::pin(async move {
                 let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1046,7 +1523,81 @@ mod tests {
                 call.result = Some(result.to_string());
                 call.resolve_price = Some(price.to_string());
                 call.resolve_proxy = proxy;
+                call.engine_result = engine_result.map(str::to_string);
                 Ok(true)
+            })
+        }
+
+        fn resolved<'a>(&'a self) -> BoxFuture<'a, Result<Vec<Call>, StoreError>> {
+            Box::pin(async move {
+                let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let mut rows: Vec<Call> = guard
+                    .calls
+                    .values()
+                    .filter(|call| call.result.is_some())
+                    .cloned()
+                    .collect();
+                rows.sort_by(|a, b| b.expires_at.cmp(&a.expires_at));
+                rows.truncate(100);
+                Ok(rows)
+            })
+        }
+
+        fn apply_push<'a>(&'a self, cmd: &'a PushCmd) -> BoxFuture<'a, Result<(), StoreError>> {
+            Box::pin(async move {
+                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                if !guard.nonces.insert(cmd.nonce.clone()) {
+                    return Err(StoreError::Nonce);
+                }
+                match cmd.op.as_str() {
+                    "register" => {
+                        guard.tokens.insert(cmd.address.clone(), cmd.token.clone());
+                    }
+                    "follow" => {
+                        guard.follows.insert((cmd.address.clone(), cmd.asset.clone()));
+                    }
+                    "unfollow" => {
+                        guard.follows.remove(&(cmd.address.clone(), cmd.asset.clone()));
+                    }
+                    _ => return Err(StoreError::Unavailable),
+                }
+                Ok(())
+            })
+        }
+
+        fn follows<'a>(&'a self) -> BoxFuture<'a, Result<Vec<Watch>, StoreError>> {
+            Box::pin(async move {
+                let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                Ok(guard
+                    .follows
+                    .iter()
+                    .map(|(address, asset)| Watch {
+                        asset: asset.clone(),
+                        token: guard.tokens.get(address).cloned(),
+                    })
+                    .collect())
+            })
+        }
+
+        fn signal_of<'a>(
+            &'a self,
+            asset: &'a str,
+        ) -> BoxFuture<'a, Result<Option<String>, StoreError>> {
+            Box::pin(async move {
+                let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                Ok(guard.signals.get(asset).cloned())
+            })
+        }
+
+        fn remember_signal<'a>(
+            &'a self,
+            asset: &'a str,
+            side: &'a str,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            Box::pin(async move {
+                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                guard.signals.insert(asset.to_string(), side.to_string());
+                Ok(())
             })
         }
     }
@@ -1113,6 +1664,8 @@ mod tests {
                 inner: Mutex::new(script),
             }),
             quotes: Arc::new(NoQuotes),
+            signals: Arc::new(QuietSignals),
+            pusher: Arc::new(QuietPush),
             limiter: Mutex::new(Limiter::new()),
             now: Arc::new(move || now),
             max_hits,
@@ -1212,6 +1765,18 @@ mod tests {
         let hash = "9c80662957cbbfad11ee5e41c82e284a5941e78806a365f1aeab9d3ffc2573e0";
         assert_eq!(canon::hash_value(&terms), hash);
         assert_eq!(memo_for(hash), format!("247macro:v1:{hash}"));
+        let push = json!({
+            "asset": "",
+            "exp": 1764950700_i64,
+            "nonce": "0123456789abcdef0123456789abcdef",
+            "op": "register",
+            "token": "ExponentPushToken[abcdefgh]",
+            "v": 1
+        });
+        assert_eq!(
+            canon::canonical_string(&push),
+            r#"{"asset":"","exp":1764950700,"nonce":"0123456789abcdef0123456789abcdef","op":"register","token":"ExponentPushToken[abcdefgh]","v":1}"#
+        );
         let payload = json!({
             "v": 1,
             "nonce": "0123456789abcdef0123456789abcdef",
@@ -1523,6 +2088,10 @@ mod tests {
         let rwa = check_payload(&body, now).unwrap();
         assert_eq!(rwa.kind, "rwa");
         assert_eq!(canon::hash_value(&rwa.terms), hash);
+        body["engine"] = json!("short");
+        let with_engine = check_payload(&body, now).unwrap();
+        assert_eq!(with_engine.engine.as_deref(), Some("short"));
+        assert_eq!(canon::hash_value(&with_engine.terms), hash);
         body["kind"] = json!("stock");
         assert!(check_payload(&body, now).is_err());
     }
@@ -1542,6 +2111,8 @@ mod tests {
             result: None,
             resolve_price: None,
             resolve_proxy: false,
+            engine_side: None,
+            engine_result: None,
         }
     }
 
@@ -1585,13 +2156,17 @@ mod tests {
             quotes: Arc::new(CgQuotes {
                 cg: Cg::replay(responses, at_ms, "https://pro-api.coingecko.com/api/v3"),
             }),
+            signals: Arc::new(QuietSignals),
+            pusher: Arc::new(QuietPush),
             limiter: Mutex::new(Limiter::new()),
             now: Arc::new(move || now),
             max_hits: 30,
         });
         let later = "2026-12-05T20:30:00.000Z";
+        let mut btc_call = paper("btc", "btc", "crypto", "long", "100", expiry);
+        btc_call.engine_side = Some("short".into());
         let rows = [
-            paper("btc", "btc", "crypto", "long", "100", expiry),
+            btc_call,
             paper("eth", "eth", "crypto", "short", "100", expiry),
             paper("eq", "eq", "crypto", "long", "100", expiry),
             paper("hold", "hold", "crypto", "wait", "50", expiry),
@@ -1612,6 +2187,7 @@ mod tests {
         let btc = state.store.get("btc").await.unwrap().unwrap();
         assert_eq!(btc.result.as_deref(), Some("win"));
         assert_eq!(btc.resolve_price.as_deref(), Some("110"));
+        assert_eq!(btc.engine_result.as_deref(), Some("loss"));
         assert!(!btc.resolve_proxy);
         let eth = state.store.get("eth").await.unwrap().unwrap();
         assert_eq!(eth.result.as_deref(), Some("loss"));
@@ -1632,5 +2208,245 @@ mod tests {
             assert_eq!(call.resolve_price, None, "{id}");
         }
         assert_eq!(state.resolve_due().await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn feed_and_leaderboard_publish_only_resolved_calls() {
+        let state = social(10, good_script("nobody", "247macro:v1:unused"));
+        let open = paper(
+            "cccccccccccccccccccccccccccccccc",
+            "bitcoin",
+            "crypto",
+            "long",
+            "1",
+            "2026-12-05T19:00:00.000Z",
+        );
+        let mut won = paper(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bitcoin",
+            "crypto",
+            "long",
+            "1",
+            "2026-12-05T19:00:00.000Z",
+        );
+        won.address = "auditor".into();
+        won.result = Some("win".into());
+        won.engine_result = Some("win".into());
+        let mut missed = paper(
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "ethereum",
+            "crypto",
+            "short",
+            "1",
+            "2026-12-05T18:00:00.000Z",
+        );
+        missed.address = "auditor".into();
+        missed.result = Some("loss".into());
+        state.store.insert(&open, "nonceopenopenopen1", 1).await.unwrap();
+        state.store.insert(&won, "noncewonwonwonwon1", 1).await.unwrap();
+        state
+            .store
+            .insert(&missed, "noncemissedmissed1", 1)
+            .await
+            .unwrap();
+        let running = serve(state).await;
+        let client = reqwest::Client::new();
+        let feed: Value = client
+            .get(format!("{}/feed", running.base))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let calls = feed["calls"].as_array().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|call| !call["result"].is_null()));
+        assert!(calls.iter().all(|call| call["id"] != "cccccccccccccccccccccccccccccccc"));
+        let board: Value = client
+            .get(format!("{}/leaderboard", running.base))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(board["engine"]["n"], 1);
+        assert_eq!(board["engine"]["hitRate"], json!(1.0));
+        assert_eq!(board["auditors"].as_array().unwrap().len(), 1);
+        assert_eq!(board["auditors"][0]["address"], "auditor");
+        assert_eq!(board["auditors"][0]["n"], 2);
+        assert_eq!(board["auditors"][0]["hitRate"], json!(0.5));
+        let post_feed = client
+            .post(format!("{}/feed", running.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(post_feed.status(), 405);
+    }
+
+    struct ScriptSignals {
+        sides: Mutex<HashMap<String, String>>,
+    }
+
+    impl Signals for ScriptSignals {
+        fn sides<'a>(&'a self) -> BoxFuture<'a, Option<HashMap<String, String>>> {
+            Box::pin(async move {
+                let guard = self.sides.lock().unwrap_or_else(|err| err.into_inner());
+                Some(guard.clone())
+            })
+        }
+    }
+
+    struct RecordingPush {
+        sent: Mutex<Vec<(String, String)>>,
+    }
+
+    impl Push for RecordingPush {
+        fn send<'a>(
+            &'a self,
+            _token: &'a str,
+            title: &'a str,
+            body: &'a str,
+        ) -> BoxFuture<'a, bool> {
+            Box::pin(async move {
+                let mut guard = self.sent.lock().unwrap_or_else(|err| err.into_inner());
+                guard.push((title.to_string(), body.to_string()));
+                true
+            })
+        }
+    }
+
+    fn push_body(op: &str, asset: &str, token: &str, nonce: &str, exp: i64) -> Value {
+        json!({
+            "v": 1,
+            "op": op,
+            "nonce": nonce,
+            "exp": exp,
+            "asset": asset,
+            "token": token,
+        })
+    }
+
+    #[tokio::test]
+    async fn push_token_uses_the_wallet_signature_and_only_leaves_wait() {
+        let kp = wallet();
+        let exp = fixed_now().as_second() + 300;
+        let signals = Arc::new(ScriptSignals {
+            sides: Mutex::new(HashMap::from([("bitcoin".into(), "wait".into())])),
+        });
+        let pushes = Arc::new(RecordingPush {
+            sent: Mutex::new(Vec::new()),
+        });
+        let now = fixed_now();
+        let state = Arc::new(Social {
+            store: Arc::new(MemoryStore::default()),
+            chain: Arc::new(ScriptChain {
+                inner: Mutex::new(good_script(&address_of(&kp), "247macro:v1:unused")),
+            }),
+            quotes: Arc::new(NoQuotes),
+            signals: signals.clone(),
+            pusher: pushes.clone(),
+            limiter: Mutex::new(Limiter::new()),
+            now: Arc::new(move || now),
+            max_hits: 10,
+        });
+        let running = serve(state.clone()).await;
+        let client = reqwest::Client::new();
+        let token = "ExponentPushToken[abcdefgh]";
+        let register = push_body("register", "", token, "noncepushregister01", exp);
+        let (status, _) = {
+            let response = client
+                .post(format!("{}/push-token", running.base))
+                .json(&signed(&kp, &register))
+                .send()
+                .await
+                .unwrap();
+            (response.status(), ())
+        };
+        assert_eq!(status, StatusCode::CREATED);
+        let follow = push_body("follow", "bitcoin", "", "noncepushfollow0001", exp);
+        let followed = client
+            .post(format!("{}/push-token", running.base))
+            .json(&signed(&kp, &follow))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(followed.status(), StatusCode::CREATED);
+
+        let mut bad = signed(&kp, &push_body("follow", "bitcoin", "", "noncepushfollow0002", exp));
+        bad["signature"] = json!(bs58::encode([3u8; 64]).into_string());
+        let rejected = client
+            .post(format!("{}/push-token", running.base))
+            .json(&bad)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+
+        let expired = signed(
+            &kp,
+            &push_body("follow", "ethereum", "", "noncepushexpired001", now.as_second() - 1),
+        );
+        let expired = client
+            .post(format!("{}/push-token", running.base))
+            .json(&expired)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(expired.status(), StatusCode::BAD_REQUEST);
+
+        let again = client
+            .post(format!("{}/push-token", running.base))
+            .json(&signed(&kp, &register))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(again.status(), StatusCode::CONFLICT);
+
+        assert_eq!(state.notify_shifts().await.unwrap(), 0);
+        assert!(pushes.sent.lock().unwrap().is_empty());
+        signals
+            .sides
+            .lock()
+            .unwrap()
+            .insert("bitcoin".into(), "long".into());
+        assert_eq!(state.notify_shifts().await.unwrap(), 1);
+        let sent = pushes.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].0.contains("bitcoin"));
+        assert!(sent[0].1.contains("bitcoin"));
+        assert!(sent[0].1.contains("LONG"));
+        assert!(!sent[0].1.contains('$'));
+        assert!(!sent[0].1.contains('%'));
+        assert_eq!(state.notify_shifts().await.unwrap(), 0);
+
+        signals
+            .sides
+            .lock()
+            .unwrap()
+            .insert("bitcoin".into(), "wait".into());
+        assert_eq!(state.notify_shifts().await.unwrap(), 0);
+        let unfollow = push_body("unfollow", "bitcoin", "", "noncepushunfollow01", exp);
+        let unfollowed = client
+            .post(format!("{}/push-token", running.base))
+            .json(&signed(&kp, &unfollow))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unfollowed.status(), StatusCode::CREATED);
+        signals
+            .sides
+            .lock()
+            .unwrap()
+            .insert("bitcoin".into(), "short".into());
+        assert_eq!(state.notify_shifts().await.unwrap(), 0);
+
+        let get_push = client
+            .get(format!("{}/push-token", running.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(get_push.status(), 405);
     }
 }

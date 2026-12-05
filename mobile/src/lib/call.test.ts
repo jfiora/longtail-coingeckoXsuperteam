@@ -72,6 +72,16 @@ test('a signed rwa payload names the kind and leaves the memo terms alone', () =
     canonical(payload),
     '{"asset":"nvidia-2","at":"2026-12-05T18:00:00.000Z","exp":1764950700,"expiresAt":"2026-12-05T19:00:00.000Z","kind":"rwa","nonce":"0123456789abcdef0123456789abcdef","price":106.2,"side":"long","tx":"sig","v":1}',
   )
+  const withEngine = signedPayload(terms, {
+    nonce: '0123456789abcdef0123456789abcdef',
+    exp: 1764950700,
+    tx: 'sig',
+    engine: 'short',
+  })
+  assert.equal(
+    canonical(withEngine),
+    '{"asset":"nvidia-2","at":"2026-12-05T18:00:00.000Z","engine":"short","exp":1764950700,"expiresAt":"2026-12-05T19:00:00.000Z","nonce":"0123456789abcdef0123456789abcdef","price":106.2,"side":"long","tx":"sig","v":1}',
+  )
   assert.equal(canonical(termsJson(terms)), canonical({
     asset: 'nvidia-2',
     at: terms.at,
@@ -82,9 +92,10 @@ test('a signed rwa payload names the kind and leaves the memo terms alone', () =
 })
 
 test('labels stay empty when the value is missing', () => {
-  assert.equal(sideLabel('long'), 'Long')
-  assert.equal(resultLabel('win'), 'Win')
-  assert.equal(resultLabel('loss'), 'Loss')
+  assert.equal(sideLabel('long'), 'Bullish')
+  assert.equal(sideLabel('short'), 'Bearish')
+  assert.equal(resultLabel('win'), 'Confirmed')
+  assert.equal(resultLabel('loss'), 'Missed')
   assert.equal(resultLabel('flat'), 'Flat')
   assert.equal(resultLabel(null), EMPTY)
   assert.equal(sideLabel('nope'), EMPTY)

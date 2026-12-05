@@ -7,7 +7,9 @@
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
       "package": "com.jfiora.macrostrategy",
       "predictiveBackGestureEnabled": false
     },
@@ -41,7 +43,14 @@
         }
       ],
       "expo-status-bar",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-notifications",
+        {
+          "color": "#C41E3A"
+        }
+      ],
+      "expo-sharing"
     ],
     "scheme": "macrostrategy",
     "slug": "macrostrategy",
