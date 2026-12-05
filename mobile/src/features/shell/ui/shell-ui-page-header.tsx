@@ -2,6 +2,8 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import type { ComponentProps, ReactNode } from 'react'
 import { Text, View } from 'react-native'
 
+import { fonts } from '@/theme/theme'
+
 export function ShellUiPageHeader({
   description = null,
   icon = null,
@@ -40,7 +42,7 @@ export function ShellUiHeaderTitle({
   return (
     <View style={{ alignItems: 'center', flexDirection: 'row', gap: 8 }}>
       <Ionicons color={tintColor} name={icon} size={22} />
-      <Text style={{ color: foregroundColor, fontSize: 20, fontWeight: '600' }}>{title}</Text>
+      <Text style={{ color: foregroundColor, fontFamily: fonts.sansSemi, fontSize: 20 }}>{title}</Text>
     </View>
   )
 }

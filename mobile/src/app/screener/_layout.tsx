@@ -16,13 +16,13 @@ export default function ScreenerLayout() {
               foregroundColor={foregroundColor}
               icon="pulse-outline"
               tintColor={tintColor}
-              title="Screener"
+              title="Daily Brief"
             />
           ),
-          title: 'Screener',
+          title: 'Daily Brief',
         }}
       />
-      <Stack.Screen name="[id]" options={{ title: 'Asset' }} />
+      <Stack.Screen name="[id]" options={{ title: 'Evidence' }} />
     </Stack>
   )
 }

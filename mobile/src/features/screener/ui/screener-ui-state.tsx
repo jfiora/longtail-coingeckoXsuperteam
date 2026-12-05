@@ -1,27 +1,33 @@
 import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 
+import { fonts, theme } from '@/theme/theme'
+
 export function ScreenerUiLoading({ label }: { label: string }) {
   return (
-    <View className="items-center gap-3 py-10">
-      <ActivityIndicator />
-      <Text className="text-sm text-neutral-500 dark:text-neutral-400">{label}</Text>
+    <View style={styles.block}>
+      <ActivityIndicator color={theme.slate} />
+      <Text style={styles.meta}>{label}</Text>
     </View>
   )
 }
 
 export function ScreenerUiError({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <View className="items-center gap-3 py-10">
-      <Text className="text-center text-sm text-rose-700 dark:text-rose-300">{message}</Text>
+    <View style={styles.block}>
+      <Text style={styles.error}>{message}</Text>
       {onRetry ? (
-        <Pressable
-          accessibilityRole="button"
-          className="rounded-lg bg-neutral-200 px-4 py-2 dark:bg-neutral-800"
-          onPress={onRetry}
-        >
-          <Text className="font-semibold text-neutral-900 dark:text-white">Try again</Text>
+        <Pressable accessibilityRole="button" onPress={onRetry} style={styles.retry}>
+          <Text style={styles.retryLabel}>Try again</Text>
         </Pressable>
       ) : null}
     </View>
   )
+}
+
+const styles = {
+  block: { alignItems: 'center' as const, gap: 12, paddingVertical: 40 },
+  meta: { color: theme.muted, fontFamily: fonts.sans, fontSize: 14, textAlign: 'center' as const },
+  error: { color: theme.amber, fontFamily: fonts.sans, fontSize: 14, textAlign: 'center' as const },
+  retry: { backgroundColor: theme.subtle, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10 },
+  retryLabel: { color: theme.ink, fontFamily: fonts.sansSemi, fontSize: 14 },
 }

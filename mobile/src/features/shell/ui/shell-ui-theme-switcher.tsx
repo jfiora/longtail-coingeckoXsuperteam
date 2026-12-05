@@ -5,6 +5,7 @@ import { Pressable, Text, View } from 'react-native'
 
 import type { Theme } from '@/features/shell/data-access/use-theme'
 import { setTheme, useTheme } from '@/features/shell/data-access/use-theme'
+import { theme as palette } from '@/theme/theme'
 
 type ThemeIcon = ComponentProps<typeof Ionicons>['name']
 
@@ -47,7 +48,7 @@ function ThemeSwitcherItem({
   label: string
   onPress(): void
 }) {
-  const color = isSelected ? '#208AEF' : '#737373'
+  const color = isSelected ? palette.crimson : palette.muted
 
   return (
     <Pressable
@@ -60,12 +61,7 @@ function ThemeSwitcherItem({
       onPress={onPress}
     >
       <Ionicons color={color} name={icon} size={22} />
-      <Text
-        className={cn(
-          'text-sm font-semibold',
-          isSelected ? 'text-blue-600 dark:text-blue-300' : 'text-neutral-600 dark:text-neutral-300',
-        )}
-      >
+      <Text className="text-sm font-semibold" style={{ color }}>
         {label}
       </Text>
     </Pressable>

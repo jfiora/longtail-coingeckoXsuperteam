@@ -4,8 +4,12 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { Tabs } from 'expo-router/js-tabs'
 import { AppProviders } from '@/features/core/data-access/app-providers'
 import { useTheme } from '@/features/shell/data-access/use-theme'
+import { theme } from '@/theme/theme'
+import { useEditorialFonts } from '@/theme/use-editorial-fonts'
 
 export default function Layout() {
+  const ready = useEditorialFonts()
+  if (!ready) return null
   return (
     <AppProviders>
       <AppTabs />
@@ -26,7 +30,7 @@ function AppTabs() {
         tabBarInactiveTintColor: mutedColor,
         tabBarStyle: {
           backgroundColor,
-          borderTopColor: isDark ? '#1F2937' : '#E5E7EB',
+          borderTopColor: isDark ? '#1F2937' : theme.border,
         },
       }}
     >
@@ -36,7 +40,7 @@ function AppTabs() {
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons color={color as string} name={focused ? 'pulse' : 'pulse-outline'} size={size} />
           ),
-          title: 'Screener',
+          title: 'Brief',
         }}
       />
       <Tabs.Screen
