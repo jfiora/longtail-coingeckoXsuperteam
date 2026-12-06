@@ -30,10 +30,13 @@ test('only an Expo push token is accepted', () => {
 test('a rejected push keeps the server message', async () => {
   const fetchImpl = (async () =>
     new Response(JSON.stringify({ message: 'That nonce was already used.' }), { status: 409 })) as typeof fetch
-  await assert.rejects(() => submitPush('http://social.test', { ok: true }, fetchImpl), (error: unknown) => {
-    assert.ok(error instanceof SocialError)
-    assert.equal(error.status, 409)
-    assert.equal(error.message, 'That nonce was already used.')
-    return true
-  })
+  await assert.rejects(
+    () => submitPush('http://social.test', { ok: true }, fetchImpl),
+    (error: unknown) => {
+      assert.ok(error instanceof SocialError)
+      assert.equal(error.status, 409)
+      assert.equal(error.message, 'That nonce was already used.')
+      return true
+    },
+  )
 })

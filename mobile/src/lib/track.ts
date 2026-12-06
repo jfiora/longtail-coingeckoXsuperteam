@@ -52,17 +52,14 @@ export function readFeed(body: unknown): StoredCall[] {
   if (!body || typeof body !== 'object' || !('calls' in body) || !Array.isArray((body as { calls: unknown }).calls)) {
     throw new Error('The feed could not be read.')
   }
-  return (body as { calls: unknown[] }).calls
-    .map((row) => readStoredCall(row))
-    .filter((call) => call.result != null)
+  return (body as { calls: unknown[] }).calls.map((row) => readStoredCall(row)).filter((call) => call.result != null)
 }
 
 function readScore(value: unknown): Score {
   if (!value || typeof value !== 'object') return { n: 0, hitRate: null }
   const record = value as { n?: unknown; hitRate?: unknown }
   const n = typeof record.n === 'number' && Number.isFinite(record.n) && record.n > 0 ? record.n : 0
-  const hitRate =
-    n > 0 && typeof record.hitRate === 'number' && Number.isFinite(record.hitRate) ? record.hitRate : null
+  const hitRate = n > 0 && typeof record.hitRate === 'number' && Number.isFinite(record.hitRate) ? record.hitRate : null
   return { n, hitRate }
 }
 

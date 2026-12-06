@@ -3,3 +3,101 @@
 
 @import 'heroui-native/styles';
 @source '../node_modules/heroui-native/lib';
+
+/*
+ * Receipts theme for className styling (uniwind) and heroui-native components.
+ * The values come from src/theme/theme.ts, the theme module; src/lib/theme.test.ts fails if they drift.
+ */
+@theme static {
+  --color-crimson: #b81d2b;
+  --color-crimson-soft: #ffedeb;
+  --color-success-container: #dcfce7;
+  --color-on-success-container: #14532d;
+  --color-warning-container: #fef3c7;
+  --color-on-warning-container: #78350f;
+  --color-primary: #930019;
+  --color-on-primary: #ffffff;
+  --color-tertiary: #004d63;
+  --color-tertiary-container: #e0f4ff;
+  --color-on-tertiary-container: #003546;
+  --color-error: #ba1a1a;
+  --color-error-container: #ffdad6;
+  --color-on-error-container: #93000a;
+  --color-surface-container-lowest: #ffffff;
+  --color-surface-container-low: #fff0ef;
+  --color-surface-container: #ffe9e7;
+  --color-surface-container-high: #fee2e0;
+  --color-on-surface: #271817;
+  --color-on-surface-variant: #5b403f;
+  --color-outline: #8f706e;
+  --color-outline-variant: #e3bebc;
+
+  --text-display-lg-mobile: 28px;
+  --text-display-lg-mobile--line-height: 34px;
+  --text-headline-md: 20px;
+  --text-headline-md--line-height: 26px;
+  --text-title-lg: 18px;
+  --text-title-lg--line-height: 24px;
+  --text-title-md: 15px;
+  --text-title-md--line-height: 20px;
+  --text-body-md: 14px;
+  --text-body-md--line-height: 20px;
+  --text-body-sm: 12px;
+  --text-body-sm--line-height: 16px;
+  --text-label-lg: 14px;
+  --text-label-lg--line-height: 18px;
+  --text-label-sm: 11px;
+  --text-label-sm--line-height: 14px;
+  --text-mono-md: 14px;
+  --text-mono-md--line-height: 18px;
+  --text-mono-sm: 11px;
+  --text-mono-sm--line-height: 14px;
+
+  --font-display: 'SpaceGrotesk_700Bold';
+  --font-display-semi: 'SpaceGrotesk_600SemiBold';
+  --font-body: 'SplineSans_400Regular';
+  --font-body-medium: 'SplineSans_500Medium';
+  --font-label: 'SplineSans_600SemiBold';
+  --font-label-bold: 'SplineSans_700Bold';
+  --font-mono: 'SpaceMono_400Regular';
+  --font-mono-bold: 'SpaceMono_700Bold';
+}
+
+/* heroui-native semantic colors, mapped to Receipts. Light only: the Receipts theme has no dark mode. */
+@layer theme {
+  :root {
+    @variant light {
+      --background: #fff8f7;
+      --foreground: #271817;
+      --surface: #ffffff;
+      --surface-foreground: #271817;
+      --surface-secondary: #fff0ef;
+      --surface-secondary-foreground: #271817;
+      --surface-tertiary: #ffe9e7;
+      --surface-tertiary-foreground: #271817;
+      --overlay: #ffffff;
+      --overlay-foreground: #271817;
+      --muted: #5b403f;
+      --default: #ffe9e7;
+      --default-foreground: #271817;
+      --accent: #930019;
+      --accent-foreground: #ffffff;
+      --field-background: #ffffff;
+      --field-foreground: #271817;
+      --field-placeholder: #8f706e;
+      --success: #15803d;
+      --success-foreground: #ffffff;
+      --warning: #b45309;
+      --warning-foreground: #ffffff;
+      --danger: #ba1a1a;
+      --danger-foreground: #ffffff;
+      --segment: #ffffff;
+      --segment-foreground: #271817;
+      --border: #e3bebc;
+      --separator: #e3bebc;
+      --focus: #930019;
+      --link: #930019;
+      --surface-shadow: 0 6px 24px 0 rgba(147, 0, 25, 0.05);
+    }
+  }
+}

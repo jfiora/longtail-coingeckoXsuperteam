@@ -9,7 +9,7 @@ import { AUTH_TTL_SEC, nowMs, randomNonce } from '@/lib/call'
 import { SOCIAL_BASE_URL } from '@/lib/config'
 import { isExpoPushToken, pushPayload, submitPush, type PushOp } from '@/lib/push'
 import { canonical } from '@/lib/verify'
-import { fonts, theme } from '@/theme/theme'
+import { colors, radii, space, surfaces, typeScale } from '@/theme/theme'
 import { DEVICE_FOLLOWS, readFollowed, saveFollowed } from './data-access/follow-store'
 
 Notifications.setNotificationHandler({
@@ -85,9 +85,12 @@ export function FollowFeature({ assetId }: { assetId: string }) {
         accessibilityLabel={following ? 'Unfollow' : 'Follow'}
         disabled={busy}
         onPress={() => void toggle()}
-        style={[styles.button, { backgroundColor: following ? theme.subtle : theme.crimson, opacity: busy ? 0.5 : 1 }]}
+        style={[
+          styles.button,
+          { backgroundColor: following ? colors.surfaceContainer : colors.primary, opacity: busy ? 0.5 : 1 },
+        ]}
       >
-        <Text style={[styles.buttonLabel, { color: following ? theme.ink : '#FFFFFF' }]}>
+        <Text style={[styles.buttonLabel, { color: following ? colors.onSurface : colors.onPrimary }]}>
           {busy ? 'Saving…' : following ? 'Unfollow' : 'Follow'}
         </Text>
       </Pressable>
@@ -97,17 +100,10 @@ export function FollowFeature({ assetId }: { assetId: string }) {
 }
 
 const styles = {
-  card: {
-    backgroundColor: theme.card,
-    borderColor: theme.border,
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 10,
-    padding: 16,
-  },
-  title: { color: theme.ink, fontFamily: fonts.sansBold, fontSize: 16 },
-  body: { color: theme.slate, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18 },
-  button: { alignItems: 'center' as const, borderRadius: 12, paddingVertical: 12 },
-  buttonLabel: { fontFamily: fonts.sansSemi, fontSize: 15 },
-  error: { color: theme.amber, fontFamily: fonts.sans, fontSize: 13 },
+  card: { ...surfaces.card, gap: space.md - 2, padding: space.lg },
+  title: { ...typeScale.titleLg, color: colors.onSurface },
+  body: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
+  button: { ...surfaces.primaryButton, borderRadius: radii.full },
+  buttonLabel: typeScale.labelLg,
+  error: { ...typeScale.bodySm, color: colors.warning },
 }

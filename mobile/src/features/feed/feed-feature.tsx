@@ -14,14 +14,7 @@ import { applyFeedFilters, moodLabel, newsTargets, opportunityRows, sentimentRow
 import { plain } from '@/lib/format'
 import { moveOf, priceText } from '@/lib/screener'
 import { briefRows, buildVerdict, stanceCounts } from '@/lib/verdict'
-import { fonts, theme } from '@/theme/theme'
-
-const moveTone = {
-  up: theme.emerald,
-  down: theme.cobalt,
-  flat: theme.neutral,
-  none: theme.muted,
-} as const
+import { colors, moveTone, space, surfaces, typeScale } from '@/theme/theme'
 
 function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
@@ -159,7 +152,7 @@ export function FeedFeature() {
     <ScrollView
       contentContainerStyle={[styles.list, { paddingTop: insets.top + 12 }]}
       refreshControl={
-        <RefreshControl colors={[theme.crimson]} onRefresh={onPull} refreshing={pulling} tintColor={theme.crimson} />
+        <RefreshControl colors={[colors.crimson]} onRefresh={onPull} refreshing={pulling} tintColor={colors.crimson} />
       }
       style={styles.screen}
     >
@@ -179,78 +172,80 @@ export function FeedFeature() {
       {screener.data ? (
         <>
           {showNews ? (
-          <Section note="CoinGecko headlines for the strongest reads. Open a story to leave the app." title="News">
-            {targets.length === 0 ? <Text style={styles.empty}>No coin in this filter has a headline id.</Text> : null}
-            {targets.map((target, index) => {
-              const query = news[index]
-              const mood = query?.data?.mood
-              const headlines = query?.data?.headlines ?? []
-              return (
-                <View key={target.coinId} style={styles.card}>
-                  <Text style={styles.ticker}>{target.ticker}</Text>
-                  {query?.isPending ? <Text style={styles.note}>Loading headlines…</Text> : null}
-                  {query?.isError ? <Text style={styles.note}>Headlines did not load.</Text> : null}
-                  {mood && mood.total > 0 ? (
-                    <Text style={styles.note}>
-                      {moodLabel(mood.verdict)} · {mood.up} up · {mood.down} down
-                    </Text>
-                  ) : null}
-                  {query?.isSuccess && headlines.length === 0 ? (
-                    <Text style={styles.note}>No headlines.</Text>
-                  ) : null}
-                  {headlines.map((item) => (
-                    <Pressable
-                      accessibilityRole="link"
-                      key={item.url}
-                      onPress={() => {
-                        if (item.url.startsWith('https://')) void Linking.openURL(item.url)
-                      }}
-                    >
-                      <Text style={styles.headline}>{item.title}</Text>
+            <Section note="CoinGecko headlines for the strongest reads. Open a story to leave the app." title="News">
+              {targets.length === 0 ? (
+                <Text style={styles.empty}>No coin in this filter has a headline id.</Text>
+              ) : null}
+              {targets.map((target, index) => {
+                const query = news[index]
+                const mood = query?.data?.mood
+                const headlines = query?.data?.headlines ?? []
+                return (
+                  <View key={target.coinId} style={styles.card}>
+                    <Text style={styles.ticker}>{target.ticker}</Text>
+                    {query?.isPending ? <Text style={styles.note}>Loading headlines…</Text> : null}
+                    {query?.isError ? <Text style={styles.note}>Headlines did not load.</Text> : null}
+                    {mood && mood.total > 0 ? (
                       <Text style={styles.note}>
-                        {item.source}
-                        {item.postedAt ? ` · ${item.postedAt}` : ''}
+                        {moodLabel(mood.verdict)} · {mood.up} up · {mood.down} down
                       </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              )
-            })}
-          </Section>
+                    ) : null}
+                    {query?.isSuccess && headlines.length === 0 ? <Text style={styles.note}>No headlines.</Text> : null}
+                    {headlines.map((item) => (
+                      <Pressable
+                        accessibilityRole="link"
+                        key={item.url}
+                        onPress={() => {
+                          if (item.url.startsWith('https://')) void Linking.openURL(item.url)
+                        }}
+                      >
+                        <Text style={styles.headline}>{item.title}</Text>
+                        <Text style={styles.note}>
+                          {item.source}
+                          {item.postedAt ? ` · ${item.postedAt}` : ''}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )
+              })}
+            </Section>
           ) : null}
 
           {showSentiment ? (
-          <Section
-            note={`${counts.BULLISH} bullish · ${counts.BEARISH} bearish · ${counts.WAIT} wait. The weight is part of the conviction score.`}
-            title="Sentiment"
-          >
-            {sentiment.length === 0 ? <Text style={styles.empty}>No sentiment weight in this filter.</Text> : null}
-            {sentiment.map((row) => {
-              const verdict = buildVerdict(row)
-              return (
-                <Link asChild href={{ pathname: '/screener/[id]', params: { id: row.id } }} key={row.id}>
-                  <Pressable accessibilityRole="button" style={styles.card}>
-                    <View style={styles.row}>
-                      <Text style={styles.ticker}>{row.ticker}</Text>
-                      <ScreenerUiBadge stance={verdict.stance} />
-                    </View>
-                    <Text style={styles.analysis}>Sentiment weight {plain(row.conviction.sentimentComponent, 0)}</Text>
-                  </Pressable>
-                </Link>
-              )
-            })}
-          </Section>
+            <Section
+              note={`${counts.BULLISH} bullish · ${counts.BEARISH} bearish · ${counts.WAIT} wait. The weight is part of the conviction score.`}
+              title="Sentiment"
+            >
+              {sentiment.length === 0 ? <Text style={styles.empty}>No sentiment weight in this filter.</Text> : null}
+              {sentiment.map((row) => {
+                const verdict = buildVerdict(row)
+                return (
+                  <Link asChild href={{ pathname: '/screener/[id]', params: { id: row.id } }} key={row.id}>
+                    <Pressable accessibilityRole="button" style={styles.card}>
+                      <View style={styles.row}>
+                        <Text style={styles.ticker}>{row.ticker}</Text>
+                        <ScreenerUiBadge stance={verdict.stance} />
+                      </View>
+                      <Text style={styles.analysis}>
+                        Sentiment weight {plain(row.conviction.sentimentComponent, 0)}
+                      </Text>
+                    </Pressable>
+                  </Link>
+                )
+              })}
+            </Section>
           ) : null}
 
           {showAlerts ? (
-          <Section note="A bullish or bearish read, with the line that supports it." title="Opportunity alerts">
-            {alerts.length === 0 ? (
-              <Text style={styles.empty}>No bullish or bearish read in this filter.</Text>
-            ) : null}
-            {alerts.map((row) => (
-              <AlertCard key={`${row.universe}:${row.id}`} row={row} />
-            ))}
-          </Section>
+            <Section note="A bullish or bearish read, with the line that supports it." title="Opportunity alerts">
+              {alerts.length === 0 ? (
+                <Text style={styles.empty}>No bullish or bearish read in this filter.</Text>
+              ) : null}
+              {alerts.map((row) => (
+                <AlertCard key={`${row.universe}:${row.id}`} row={row} />
+              ))}
+            </Section>
           ) : null}
 
           <ScreenerUiAttribution fetchedAt={screener.data.fetchedAt} updatedAt={screener.dataUpdatedAt} />
@@ -261,39 +256,32 @@ export function FeedFeature() {
 }
 
 const styles = {
-  screen: { backgroundColor: theme.bg, flex: 1 },
-  list: { paddingBottom: 28, paddingHorizontal: 16 },
-  title: { color: theme.ink, fontFamily: fonts.sansBold, fontSize: 32 },
-  lead: { color: theme.slate, fontFamily: fonts.sans, fontSize: 15, lineHeight: 22, marginTop: 6 },
-  filters: { gap: 12, marginTop: 16 },
-  filter: { gap: 6 },
-  filterLabel: { color: theme.muted, fontFamily: fonts.sansSemi, fontSize: 12 },
-  tabs: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 },
-  tab: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
-  tabOn: { backgroundColor: theme.crimson },
-  tabOff: { backgroundColor: theme.subtle },
-  tabLabel: { fontFamily: fonts.sansSemi, fontSize: 13 },
-  tabLabelOn: { color: theme.card },
-  tabLabelOff: { color: theme.ink },
-  section: { gap: 8, marginTop: 22 },
-  kicker: { color: theme.crimson, fontFamily: fonts.sansBold, fontSize: 13, letterSpacing: 0.4 },
-  note: { color: theme.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18 },
-  empty: { color: theme.slate, fontFamily: fonts.sans, fontSize: 15, lineHeight: 22 },
-  card: {
-    backgroundColor: theme.card,
-    borderColor: theme.border,
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 6,
-    padding: 16,
-  },
+  screen: { backgroundColor: colors.background, flex: 1 },
+  list: { paddingBottom: space.section, paddingHorizontal: space.page },
+  title: { ...typeScale.displayLgMobile, color: colors.onSurface },
+  lead: { ...typeScale.bodyMd, color: colors.onSurfaceVariant, marginTop: space.xs + 2 },
+  filters: { gap: space.md, marginTop: space.lg },
+  filter: { gap: space.xs + 2 },
+  filterLabel: { ...typeScale.labelSm, color: colors.onSurfaceVariant, textTransform: 'uppercase' as const },
+  tabs: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: space.sm },
+  tab: surfaces.chip,
+  tabOn: surfaces.chipOn,
+  tabOff: surfaces.chipOff,
+  tabLabel: typeScale.labelLg,
+  tabLabelOn: { color: colors.onPrimary },
+  tabLabelOff: { color: colors.onSurface },
+  section: { gap: space.sm, marginTop: space.xl },
+  kicker: { ...typeScale.labelSm, color: colors.primary, textTransform: 'uppercase' as const },
+  note: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
+  empty: { ...typeScale.bodyMd, color: colors.onSurfaceVariant },
+  card: { ...surfaces.card, gap: space.xs + 2 },
   row: { alignItems: 'center' as const, flexDirection: 'row' as const, justifyContent: 'space-between' as const },
-  identity: { flex: 1, gap: 2, marginRight: 8 },
-  ticker: { color: theme.ink, fontFamily: fonts.sansBold, fontSize: 18 },
-  name: { color: theme.slate, fontFamily: fonts.sans, fontSize: 13 },
-  price: { color: theme.ink, fontFamily: fonts.monoBold, fontSize: 22 },
-  move: { fontFamily: fonts.mono, fontSize: 13 },
-  analysis: { color: theme.ink, fontFamily: fonts.sans, fontSize: 15, lineHeight: 22, marginTop: 4 },
-  watch: { color: theme.slate, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18 },
-  headline: { color: theme.ink, fontFamily: fonts.sansSemi, fontSize: 15, lineHeight: 21, marginTop: 8 },
+  identity: { flex: 1, gap: 2, marginRight: space.sm },
+  ticker: { ...typeScale.titleLg, color: colors.onSurface },
+  name: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
+  price: { ...typeScale.monoLg, color: colors.onSurface },
+  move: typeScale.monoSm,
+  analysis: { ...typeScale.bodyMd, color: colors.onSurface, marginTop: space.xs },
+  watch: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
+  headline: { ...typeScale.titleMd, color: colors.onSurface, marginTop: space.sm },
 }

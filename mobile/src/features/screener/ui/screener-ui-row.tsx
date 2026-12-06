@@ -5,15 +5,8 @@ import Animated, { FadeIn, FadeInUp, useReducedMotion } from 'react-native-reani
 import type { ScreenerRow } from '@/lib/api-types'
 import { moveOf, priceText } from '@/lib/screener'
 import { buildVerdict } from '@/lib/verdict'
-import { fonts, theme } from '@/theme/theme'
+import { colors, moveTone, space, surfaces, typeScale } from '@/theme/theme'
 import { ScreenerUiBadge, ScreenerUiContext } from './screener-ui-badge'
-
-const moveTone = {
-  up: theme.emerald,
-  down: theme.cobalt,
-  flat: theme.neutral,
-  none: theme.muted,
-} as const
 
 export function ScreenerUiVerdictCard({
   row,
@@ -68,36 +61,19 @@ export function ScreenerUiVerdictCard({
 }
 
 const styles = {
-  card: {
-    backgroundColor: theme.card,
-    borderColor: theme.border,
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 10,
-    marginBottom: 10,
-    padding: 16,
-  },
+  card: { ...surfaces.card, gap: space.md - 2, marginBottom: space.md - 2, padding: space.lg },
   top: {
     flexDirection: 'row' as const,
-    gap: 12,
+    gap: space.md,
     justifyContent: 'space-between' as const,
   },
   identity: { flex: 1, gap: 2 },
-  ticker: { color: theme.ink, fontFamily: fonts.sansBold, fontSize: 18 },
-  name: { color: theme.slate, fontFamily: fonts.sans, fontSize: 13 },
+  ticker: { ...typeScale.titleLg, color: colors.onSurface },
+  name: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
   figures: { alignItems: 'flex-end' as const, gap: 2, maxWidth: '46%' as const },
-  price: {
-    color: theme.ink,
-    fontFamily: fonts.monoMedium,
-    fontSize: 16,
-    fontVariant: ['tabular-nums'] as const,
-  },
-  move: {
-    fontFamily: fonts.mono,
-    fontSize: 12,
-    fontVariant: ['tabular-nums'] as const,
-  },
-  proxy: { color: theme.muted, fontFamily: fonts.sans, fontSize: 10 },
-  badges: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 6 },
-  action: { color: theme.slate, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18 },
+  price: { ...typeScale.monoMd, color: colors.onSurface },
+  move: typeScale.monoSm,
+  proxy: { ...typeScale.labelSm, color: colors.onSurfaceVariant },
+  badges: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: space.xs + 2 },
+  action: { ...typeScale.bodyMd, color: colors.onSurfaceVariant },
 }

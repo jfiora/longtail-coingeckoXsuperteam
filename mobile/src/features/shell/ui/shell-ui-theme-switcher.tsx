@@ -5,7 +5,7 @@ import { Pressable, Text, View } from 'react-native'
 
 import type { Theme } from '@/features/shell/data-access/use-theme'
 import { setTheme, useTheme } from '@/features/shell/data-access/use-theme'
-import { theme as palette } from '@/theme/theme'
+import { colors } from '@/theme/theme'
 
 type ThemeIcon = ComponentProps<typeof Ionicons>['name']
 
@@ -19,7 +19,7 @@ export function ShellUiThemeSwitcher() {
   const { activeTheme, themes } = useTheme()
 
   return (
-    <View className="flex-row rounded-2xl border border-neutral-200 bg-neutral-100 p-1 dark:border-neutral-800 dark:bg-neutral-950">
+    <View className="flex-row rounded-full border border-outline-variant bg-surface-container-lowest p-1">
       {themes.map((theme) => {
         const isSelected = activeTheme === theme.name
 
@@ -48,20 +48,20 @@ function ThemeSwitcherItem({
   label: string
   onPress(): void
 }) {
-  const color = isSelected ? palette.crimson : palette.muted
+  const color = isSelected ? colors.primary : colors.onSurfaceVariant
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: isSelected }}
       className={cn(
-        'min-h-16 flex-1 items-center justify-center gap-1 rounded-xl px-2 py-2',
-        isSelected ? 'bg-white dark:bg-neutral-900' : 'bg-transparent',
+        'min-h-16 flex-1 items-center justify-center gap-1 rounded-full px-2 py-2',
+        isSelected ? 'bg-crimson-soft' : 'bg-transparent',
       )}
       onPress={onPress}
     >
       <Ionicons color={color} name={icon} size={22} />
-      <Text className="text-sm font-semibold" style={{ color }}>
+      <Text className="font-label text-label-lg" style={{ color }}>
         {label}
       </Text>
     </Pressable>

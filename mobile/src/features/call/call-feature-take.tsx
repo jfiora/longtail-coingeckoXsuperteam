@@ -29,14 +29,14 @@ import {
 } from '@/lib/call'
 import { SOCIAL_BASE_URL } from '@/lib/config'
 import { canonical, explorerTx } from '@/lib/verify'
-import { theme } from '@/theme/theme'
+import { colors, space, surfaces } from '@/theme/theme'
 import { ResolvedCall } from './call-feature-share'
 import { forgetCallId, readCallId, saveCallId } from './data-access/social-client'
 
 const sides: { side: CallSide; label: string; color: string }[] = [
-  { side: 'long', label: 'Bullish', color: theme.emerald },
-  { side: 'short', label: 'Bearish', color: theme.cobalt },
-  { side: 'wait', label: 'Wait', color: theme.neutral },
+  { side: 'long', label: 'Bullish', color: colors.success },
+  { side: 'short', label: 'Bearish', color: colors.tertiary },
+  { side: 'wait', label: 'Wait', color: colors.onSurfaceVariant },
 ]
 
 type Step = 'idle' | 'memo' | 'confirm' | 'sign' | 'save'
@@ -51,8 +51,8 @@ const stepText: Record<Exclude<Step, 'idle'>, string> = {
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <View className="flex-row items-start justify-between gap-4">
-      <Text className="flex-1 text-sm text-neutral-600 dark:text-neutral-400">{label}</Text>
-      <Text className="text-right text-sm font-semibold text-neutral-900 dark:text-white" selectable>
+      <Text className="flex-1 font-body text-body-md text-on-surface-variant">{label}</Text>
+      <Text className="text-right font-mono-bold text-mono-md text-on-surface" selectable>
         {value}
       </Text>
     </View>
@@ -62,16 +62,16 @@ function Row({ label, value }: { label: string; value: string }) {
 function OpenCall({ call }: { call: StoredCall }) {
   return (
     <View className="gap-2">
-      <Text className="text-sm font-semibold text-neutral-900 dark:text-white">Open thesis</Text>
+      <Text className="font-display-semi text-title-md text-on-surface">Open thesis</Text>
       <Row label="Stance" value={sideLabel(call.side)} />
       <Row label="Sealed price" value={shownPrice(call.price)} />
       <Row label="Taken" value={whenText(call.at)} />
       <Row label="Expires" value={whenText(call.expiresAt)} />
       <Row label="Devnet memo" value={ellipsify(call.tx, 6)} />
-      <Text className="text-xs text-neutral-500 dark:text-neutral-400" selectable>
+      <Text className="font-mono text-mono-sm text-on-surface-variant" selectable>
         {explorerTx(call.tx)}
       </Text>
-      <Text className="text-xs text-neutral-500 dark:text-neutral-400">
+      <Text className="font-body text-body-sm text-on-surface-variant">
         Paper. No funds are in play. The wallet only pays the devnet fee for the memo.
       </Text>
     </View>
@@ -121,8 +121,7 @@ export function CallFeatureTake({
     },
   })
 
-  const visible =
-    stored.data && stored.data.address === address && stored.data.asset === assetId ? stored.data : null
+  const visible = stored.data && stored.data.address === address && stored.data.asset === assetId ? stored.data : null
 
   async function take(side: CallSide) {
     if (!account || !SOCIAL_BASE_URL || !devnet || step !== 'idle') return
@@ -170,33 +169,31 @@ export function CallFeatureTake({
   }
 
   return (
-    <View className="gap-3 rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
-      <Text className="text-base font-bold text-neutral-900 dark:text-white">Seal thesis</Text>
-      <Text className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">{note}</Text>
+    <View style={styles.card}>
+      <Text className="font-display-semi text-title-lg text-on-surface">Seal thesis</Text>
+      <Text className="font-body text-body-sm text-on-surface-variant">{note}</Text>
       <Row label="Price to seal" value={shownPrice(price)} />
       {visible?.result ? <ResolvedCall call={visible} /> : null}
       {visible && !visible.result ? <OpenCall call={visible} /> : null}
       {stored.isPending && callId ? (
-        <Text className="text-sm text-neutral-500 dark:text-neutral-400">Loading your call…</Text>
+        <Text className="font-body text-body-md text-on-surface-variant">Loading your call…</Text>
       ) : null}
       {!SOCIAL_BASE_URL ? (
-        <Text className="text-sm text-neutral-600 dark:text-neutral-300">
+        <Text className="font-body text-body-md text-on-surface-variant">
           Set EXPO_PUBLIC_SOCIAL_URL and rebuild to seal a thesis.
         </Text>
       ) : null}
-      {!devnet ? (
-        <Text className="text-sm text-neutral-600 dark:text-neutral-300">Theses are devnet only.</Text>
-      ) : null}
+      {!devnet ? <Text className="font-body text-body-md text-on-surface-variant">Theses are devnet only.</Text> : null}
       {!account ? (
         <Pressable
           accessibilityRole="button"
-          className="items-center rounded-xl bg-neutral-900 px-4 py-3 dark:bg-white"
+          className="items-center rounded-full bg-primary px-4 py-3"
           onPress={() => {
             setError(null)
             void wallet.connect().catch((err: unknown) => setError(formatError(err)))
           }}
         >
-          <Text className="font-semibold text-white dark:text-neutral-900">Connect wallet</Text>
+          <Text className="font-label text-label-lg text-on-primary">Connect wallet</Text>
         </Pressable>
       ) : (
         <View className="flex-row gap-2">
@@ -204,26 +201,30 @@ export function CallFeatureTake({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Seal ${item.label}`}
-              className={`flex-1 items-center rounded-xl px-3 py-3 ${step !== 'idle' || !sealable || !devnet ? 'opacity-40' : ''}`}
+              className={`flex-1 items-center rounded-full px-3 py-3 ${step !== 'idle' || !sealable || !devnet ? 'opacity-40' : ''}`}
               style={{ backgroundColor: item.color }}
               disabled={step !== 'idle' || !sealable || !devnet}
               key={item.side}
               onPress={() => void take(item.side)}
             >
-              <Text className="font-semibold text-white">{item.label}</Text>
+              <Text className="font-label text-label-lg text-on-primary">{item.label}</Text>
             </Pressable>
           ))}
         </View>
       )}
       {step !== 'idle' ? (
-        <Text className="text-sm text-neutral-600 dark:text-neutral-300">{stepText[step]}</Text>
+        <Text className="font-body text-body-md text-on-surface-variant">{stepText[step]}</Text>
       ) : null}
       {!sealable ? (
-        <Text className="text-sm text-neutral-600 dark:text-neutral-300">
+        <Text className="font-body text-body-md text-on-surface-variant">
           No CoinGecko price, so this thesis cannot be sealed.
         </Text>
       ) : null}
-      {error ? <Text className="text-sm text-rose-700 dark:text-rose-300">{error}</Text> : null}
+      {error ? <Text className="font-body text-body-md text-error">{error}</Text> : null}
     </View>
   )
+}
+
+const styles = {
+  card: { ...surfaces.card, gap: space.md, padding: space.lg },
 }
