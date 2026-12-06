@@ -22,7 +22,7 @@ import {
   tradesText,
 } from '@/lib/screener'
 import { buildVerdict } from '@/lib/verdict'
-import { fonts, theme } from '@/theme/theme'
+import { colors, moveTone, radii, space, surfaces, typeScale } from '@/theme/theme'
 import { errorText, useSessionAsset, useScreener, useTape } from './data-access/api-client'
 import { ScreenerUiAttribution } from './ui/screener-ui-attribution'
 import { ScreenerUiBadge, ScreenerUiContext } from './ui/screener-ui-badge'
@@ -71,7 +71,7 @@ function Detail({ row, fetchedAt, updatedAt }: { row: ScreenerRow; fetchedAt: st
           {row.name} · {row.kind} · {row.assetType}
         </Text>
         <Text style={styles.price}>{usd(row.price)}</Text>
-        <Text style={styles.move}>
+        <Text style={[styles.move, { color: moveTone[move.direction] }]}>
           {move.label} {move.value}
         </Text>
         <Text style={styles.caption}>{priceLabel(row)}</Text>
@@ -236,7 +236,7 @@ function Detail({ row, fetchedAt, updatedAt }: { row: ScreenerRow; fetchedAt: st
 }
 
 function Evidence({ title, lines, tone }: { title: string; lines: string[]; tone: 'emerald' | 'amber' }) {
-  const color = tone === 'emerald' ? theme.emerald : theme.amber
+  const color = tone === 'emerald' ? colors.success : colors.warning
   const shown = lines.length > 0 ? lines : [EMPTY]
   return (
     <View style={[styles.evidence, { borderLeftColor: color }]}>
@@ -272,66 +272,34 @@ function Line({ label, value }: { label: string; value: string }) {
 }
 
 const styles = {
-  header: { gap: 4 },
-  ticker: { color: theme.ink, fontFamily: fonts.sansBold, fontSize: 32 },
-  sub: { color: theme.slate, fontFamily: fonts.sans, fontSize: 14 },
-  price: {
-    color: theme.ink,
-    fontFamily: fonts.monoMedium,
-    fontSize: 22,
-    fontVariant: ['tabular-nums'] as 'tabular-nums'[],
-    marginTop: 8,
-  },
-  move: {
-    color: theme.slate,
-    fontFamily: fonts.mono,
-    fontSize: 13,
-    fontVariant: ['tabular-nums'] as 'tabular-nums'[],
-  },
-  caption: { color: theme.muted, fontFamily: fonts.sans, fontSize: 12, lineHeight: 18 },
-  badges: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 6 },
-  card: {
-    backgroundColor: theme.card,
-    borderColor: theme.border,
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 8,
-    padding: 16,
-  },
-  kicker: { color: theme.muted, fontFamily: fonts.sansSemi, fontSize: 12, letterSpacing: 0.6 },
-  headline: { color: theme.ink, fontFamily: fonts.sansBold, fontSize: 20 },
-  split: { gap: 10 },
-  evidence: {
-    backgroundColor: theme.card,
-    borderColor: theme.border,
-    borderLeftWidth: 3,
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 6,
-    padding: 16,
-  },
-  evidenceTitle: { fontFamily: fonts.sansBold, fontSize: 13, letterSpacing: 0.4 },
-  evidenceLine: { color: theme.slate, fontFamily: fonts.sans, fontSize: 14, lineHeight: 20 },
+  header: { gap: space.xs },
+  ticker: { ...typeScale.displayLgMobile, color: colors.onSurface },
+  sub: { ...typeScale.bodyMd, color: colors.onSurfaceVariant },
+  price: { ...typeScale.monoLg, color: colors.onSurface, marginTop: space.sm },
+  move: typeScale.monoSm,
+  caption: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
+  badges: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: space.xs + 2 },
+  card: { ...surfaces.card, gap: space.sm, padding: space.lg },
+  kicker: { ...typeScale.labelSm, color: colors.onSurfaceVariant, textTransform: 'uppercase' as const },
+  headline: { ...typeScale.headlineMd, color: colors.onSurface },
+  split: { gap: space.md - 2 },
+  evidence: { ...surfaces.card, borderLeftWidth: 3, gap: space.xs + 2, padding: space.lg },
+  evidenceTitle: { ...typeScale.labelSm, textTransform: 'uppercase' as const },
+  evidenceLine: { ...typeScale.bodyMd, color: colors.onSurfaceVariant },
   watch: {
-    backgroundColor: theme.crimsonTint,
-    borderColor: theme.crimson,
-    borderRadius: 16,
+    backgroundColor: colors.crimsonSoft,
+    borderColor: colors.crimsonLine,
+    borderRadius: radii.md,
     borderWidth: 1,
-    gap: 6,
-    padding: 16,
+    gap: space.xs + 2,
+    padding: space.lg,
   },
-  watchLabel: { color: theme.crimson, fontFamily: fonts.sansBold, fontSize: 13, letterSpacing: 0.3 },
-  watchBody: { color: theme.ink, fontFamily: fonts.sans, fontSize: 15, lineHeight: 22 },
-  pro: { gap: 12 },
-  sectionTitle: { color: theme.ink, fontFamily: fonts.sansBold, fontSize: 16 },
-  body: { color: theme.ink, fontFamily: fonts.sans, fontSize: 14, lineHeight: 20 },
-  line: { flexDirection: 'row' as const, gap: 12, justifyContent: 'space-between' as const },
-  lineLabel: { color: theme.slate, flex: 1, fontFamily: fonts.sans, fontSize: 14 },
-  figure: {
-    color: theme.ink,
-    fontFamily: fonts.monoMedium,
-    fontSize: 14,
-    fontVariant: ['tabular-nums'] as 'tabular-nums'[],
-    textAlign: 'right' as const,
-  },
+  watchLabel: { ...typeScale.labelSm, color: colors.primary, textTransform: 'uppercase' as const },
+  watchBody: { ...typeScale.bodyMd, color: colors.onSurface },
+  pro: { gap: space.md },
+  sectionTitle: { ...typeScale.titleMd, color: colors.onSurface },
+  body: { ...typeScale.bodyMd, color: colors.onSurface },
+  line: { flexDirection: 'row' as const, gap: space.md, justifyContent: 'space-between' as const },
+  lineLabel: { ...typeScale.bodyMd, color: colors.onSurfaceVariant, flex: 1 },
+  figure: { ...typeScale.monoMd, color: colors.onSurface, textAlign: 'right' as const },
 }

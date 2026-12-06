@@ -11,7 +11,7 @@ import Animated, {
 } from 'react-native-reanimated'
 
 import { resultLabel, type CallResult } from '@/lib/call'
-import { fonts, theme } from '@/theme/theme'
+import { colors, fonts, radii, space, typeScale } from '@/theme/theme'
 
 /** Crimson seal for a resolved thesis. It does not mount for an open one. */
 export function VerdictStamp({ result }: { result: CallResult }) {
@@ -62,20 +62,20 @@ export function VerdictStamp({ result }: { result: CallResult }) {
 const styles = {
   slot: { alignItems: 'center' as const, justifyContent: 'center' as const, minHeight: 72 },
   ring: {
-    borderColor: theme.crimson,
-    borderRadius: 8,
+    borderColor: colors.crimson,
+    borderRadius: radii.sm,
     borderWidth: 2,
     height: 44,
     position: 'absolute' as const,
     width: 148,
   },
   seal: {
-    backgroundColor: theme.crimsonTint,
-    borderColor: theme.crimson,
-    borderRadius: 8,
+    backgroundColor: colors.crimsonSoft,
+    borderColor: colors.crimson,
+    borderRadius: radii.sm,
     borderWidth: 2,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingHorizontal: space.md + 2,
+    paddingVertical: space.xs + 2,
   },
-  word: { color: theme.crimson, fontFamily: fonts.sansBold, fontSize: 18, letterSpacing: 1 },
+  word: { ...typeScale.titleLg, color: colors.crimson, fontFamily: fonts.display, letterSpacing: 1 },
 }

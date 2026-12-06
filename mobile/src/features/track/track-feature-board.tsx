@@ -5,7 +5,7 @@ import { ellipsify } from '@/features/wallet/util/ellipsify'
 import { SOCIAL_BASE_URL } from '@/lib/config'
 import { EMPTY } from '@/lib/format'
 import { fetchBoard, formatHit, type Score } from '@/lib/track'
-import { fonts, theme } from '@/theme/theme'
+import { colors, space, typeScale } from '@/theme/theme'
 
 function scoreText(score: Score): string {
   const rate = formatHit(score.hitRate, score.n)
@@ -40,14 +40,14 @@ export function TrackRecordDock() {
 
 const styles = {
   dock: {
-    backgroundColor: theme.card,
-    borderBottomColor: theme.border,
+    backgroundColor: colors.surfaceContainerLowest,
+    borderBottomColor: colors.hairline,
     borderBottomWidth: 1,
     gap: 2,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
+    paddingHorizontal: space.xl - 4,
+    paddingVertical: space.md - 2,
   },
-  kicker: { color: theme.crimson, fontFamily: fonts.sansBold, fontSize: 11, letterSpacing: 0.6 },
-  line: { color: theme.ink, fontFamily: fonts.mono, fontSize: 13 },
-  note: { color: theme.muted, fontFamily: fonts.sans, fontSize: 12 },
+  kicker: { ...typeScale.labelSm, color: colors.primary, textTransform: 'uppercase' as const },
+  line: { ...typeScale.monoSm, color: colors.onSurface, fontSize: typeScale.bodySm.fontSize },
+  note: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
 }

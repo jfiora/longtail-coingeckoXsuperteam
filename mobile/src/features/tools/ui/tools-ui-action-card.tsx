@@ -38,7 +38,7 @@ export function ToolsUiActionCard({
     <Card className="w-full gap-3 p-4">
       <Card.Body className="gap-4">
         <View className="gap-1">
-          <Card.Title className="text-xl font-bold">{title}</Card.Title>
+          <Card.Title className="font-display-semi text-headline-md text-on-surface">{title}</Card.Title>
           <Card.Description className="leading-relaxed">{description}</Card.Description>
         </View>
         {renderExtra?.(text)}

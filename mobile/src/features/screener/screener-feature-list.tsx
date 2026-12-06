@@ -5,7 +5,7 @@ import * as Haptics from 'expo-haptics'
 import type { Universe } from '@/lib/api-types'
 import { filterRows } from '@/lib/screener'
 import { briefRows, stanceCounts } from '@/lib/verdict'
-import { fonts, theme } from '@/theme/theme'
+import { colors, space, surfaces, typeScale } from '@/theme/theme'
 import { errorText, useScreener } from './data-access/api-client'
 import { ScreenerUiAttribution, ScreenerUiUpdated } from './ui/screener-ui-attribution'
 import { ScreenerUiError, ScreenerUiLoading } from './ui/screener-ui-state'
@@ -99,7 +99,7 @@ export function ScreenerFeatureList() {
       }
       ListHeaderComponent={header}
       refreshControl={
-        <RefreshControl colors={[theme.crimson]} onRefresh={onPull} refreshing={pulling} tintColor={theme.crimson} />
+        <RefreshControl colors={[colors.crimson]} onRefresh={onPull} refreshing={pulling} tintColor={colors.crimson} />
       }
       renderItem={({ item }) => <ScreenerUiVerdictCard row={item} />}
       style={styles.screen}
@@ -108,25 +108,24 @@ export function ScreenerFeatureList() {
 }
 
 const styles = {
-  screen: { backgroundColor: theme.bg, flex: 1 },
-  list: { paddingBottom: 24, paddingHorizontal: 16 },
-  header: { gap: 12, paddingBottom: 8, paddingTop: 8 },
-  tabs: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 },
-  tab: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
-  tabOn: { backgroundColor: theme.crimson },
-  tabOff: { backgroundColor: theme.subtle },
-  tabLabel: { fontFamily: fonts.sansSemi, fontSize: 13 },
-  tabLabelOn: { color: theme.card },
-  tabLabelOff: { color: theme.ink },
-  meta: { color: theme.muted, fontFamily: fonts.sans, fontSize: 12 },
-  saved: { color: theme.amber, fontFamily: fonts.sans, fontSize: 12 },
-  section: { gap: 8 },
-  sectionTitle: { color: theme.ink, fontFamily: fonts.sansBold, fontSize: 13, letterSpacing: 0.6 },
+  screen: { backgroundColor: colors.background, flex: 1 },
+  list: { paddingBottom: space.xl, paddingHorizontal: space.page },
+  header: { gap: space.md, paddingBottom: space.sm, paddingTop: space.sm },
+  tabs: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: space.sm },
+  tab: surfaces.chip,
+  tabOn: surfaces.chipOn,
+  tabOff: surfaces.chipOff,
+  tabLabel: typeScale.labelLg,
+  tabLabelOn: { color: colors.onPrimary },
+  tabLabelOff: { color: colors.onSurface },
+  meta: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
+  saved: { ...typeScale.bodySm, color: colors.warning },
+  section: { gap: space.sm },
+  sectionTitle: { ...typeScale.labelSm, color: colors.primary, textTransform: 'uppercase' as const },
   empty: {
-    color: theme.muted,
-    fontFamily: fonts.sans,
-    fontSize: 14,
-    paddingVertical: 40,
+    ...typeScale.bodyMd,
+    color: colors.onSurfaceVariant,
+    paddingVertical: space.section + space.sm,
     textAlign: 'center' as const,
   },
 }

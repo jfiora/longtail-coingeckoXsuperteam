@@ -2,18 +2,18 @@ import * as SystemUI from 'expo-system-ui'
 import { useEffect } from 'react'
 import { Uniwind, useUniwind } from 'uniwind'
 
-import { fonts, theme as palette } from '@/theme/theme'
+import { colors, fonts } from '@/theme/theme'
 
 export type Theme = 'dark' | 'light' | 'system'
 export type ThemeOption = { label: string; name: Theme }
 
-const ACTIVE_TINT = palette.crimson
+const ACTIVE_TINT = colors.primary
 const BG_DARK = '#000000'
-const BG_LIGHT = palette.bg
+const BG_LIGHT = colors.background
 const FG_DARK = '#FAFAFA'
-const FG_LIGHT = palette.ink
+const FG_LIGHT = colors.onSurface
 const MUTED_DARK = '#A3A3A3'
-const MUTED_LIGHT = palette.muted
+const MUTED_LIGHT = colors.onSurfaceVariant
 
 const themes: ThemeOption[] = [
   { label: 'Dark', name: 'dark' },
@@ -63,7 +63,7 @@ export function useTheme(): UseThemeResult {
     backgroundColor,
     foregroundColor,
     iconColor: { default: mutedColor, selected: ACTIVE_TINT },
-    indicatorColor: isLight ? palette.crimsonTint : '#102A43',
+    indicatorColor: isLight ? colors.crimsonSoft : '#102A43',
     isDark,
     isLight,
     mutedColor,
@@ -72,7 +72,7 @@ export function useTheme(): UseThemeResult {
       headerStyle: { backgroundColor },
       headerTitleAlign: 'left',
       headerTintColor: ACTIVE_TINT,
-      headerTitleStyle: { color: foregroundColor, fontFamily: fonts.sansSemi },
+      headerTitleStyle: { color: foregroundColor, fontFamily: fonts.displaySemi },
     },
     theme,
     themes,

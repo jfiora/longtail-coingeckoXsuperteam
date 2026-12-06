@@ -10,7 +10,7 @@ import { SOCIAL_BASE_URL } from '@/lib/config'
 import { EMPTY } from '@/lib/format'
 import { fetchBoard, fetchFeed, formatHit, type Score } from '@/lib/track'
 import { explorerTx } from '@/lib/verify'
-import { fonts, theme } from '@/theme/theme'
+import { colors, space, surfaces, typeScale } from '@/theme/theme'
 
 function scoreText(score: Score): string {
   const rate = formatHit(score.hitRate, score.n)
@@ -19,9 +19,9 @@ function scoreText(score: Score): string {
 }
 
 function resultTone(result: StoredCall['result']): string {
-  if (result === 'win') return theme.emerald
-  if (result === 'loss') return theme.cobalt
-  return theme.neutral
+  if (result === 'win') return colors.success
+  if (result === 'loss') return colors.tertiary
+  return colors.onSurfaceVariant
 }
 
 function ThesisCard({ call }: { call: StoredCall }) {
@@ -85,12 +85,14 @@ export function TrackFeatureRecord() {
     <ScrollView
       contentContainerStyle={[styles.list, { paddingTop: insets.top + 12 }]}
       refreshControl={
-        <RefreshControl colors={[theme.crimson]} onRefresh={onPull} refreshing={pulling} tintColor={theme.crimson} />
+        <RefreshControl colors={[colors.crimson]} onRefresh={onPull} refreshing={pulling} tintColor={colors.crimson} />
       }
       style={styles.screen}
     >
       <Text style={styles.title}>Record</Text>
-      <Text style={styles.lead}>Resolved paper theses, and the engine next to the auditors. A rate shows only with N.</Text>
+      <Text style={styles.lead}>
+        Resolved paper theses, and the engine next to the auditors. A rate shows only with N.
+      </Text>
 
       {!enabled ? <Text style={styles.empty}>The social service is not configured.</Text> : null}
       {board.isError || feed.isError ? <Text style={styles.empty}>The record did not load.</Text> : null}
@@ -123,27 +125,20 @@ export function TrackFeatureRecord() {
 }
 
 const styles = {
-  screen: { backgroundColor: theme.bg, flex: 1 },
-  list: { gap: 10, paddingBottom: 28, paddingHorizontal: 16 },
-  title: { color: theme.ink, fontFamily: fonts.sansBold, fontSize: 32 },
-  lead: { color: theme.slate, fontFamily: fonts.sans, fontSize: 15, lineHeight: 22, marginBottom: 8 },
-  card: {
-    backgroundColor: theme.card,
-    borderColor: theme.border,
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 4,
-    padding: 16,
-  },
+  screen: { backgroundColor: colors.background, flex: 1 },
+  list: { gap: space.md - 2, paddingBottom: space.section, paddingHorizontal: space.page },
+  title: { ...typeScale.displayLgMobile, color: colors.onSurface },
+  lead: { ...typeScale.bodyMd, color: colors.onSurfaceVariant, marginBottom: space.sm },
+  card: { ...surfaces.card, gap: space.xs, padding: space.lg },
   top: { flexDirection: 'row' as const, justifyContent: 'space-between' as const },
-  asset: { color: theme.ink, fontFamily: fonts.sansBold, fontSize: 18 },
-  result: { fontFamily: fonts.sansBold, fontSize: 13 },
-  kicker: { color: theme.crimson, fontFamily: fonts.sansBold, fontSize: 12, letterSpacing: 0.4 },
-  score: { color: theme.ink, fontFamily: fonts.monoBold, fontSize: 22 },
-  line: { color: theme.ink, fontFamily: fonts.sans, fontSize: 14, lineHeight: 20 },
-  note: { color: theme.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18 },
-  link: { color: theme.cobalt, fontFamily: fonts.mono, fontSize: 12 },
-  empty: { color: theme.slate, fontFamily: fonts.sans, fontSize: 15, lineHeight: 22 },
-  brand: { color: theme.slate, fontFamily: fonts.sansSemi, fontSize: 12, marginTop: 12 },
-  disclaimer: { color: theme.muted, fontFamily: fonts.sans, fontSize: 12 },
+  asset: { ...typeScale.titleLg, color: colors.onSurface },
+  result: typeScale.labelLg,
+  kicker: { ...typeScale.labelSm, color: colors.primary, textTransform: 'uppercase' as const },
+  score: { ...typeScale.monoLg, color: colors.onSurface },
+  line: { ...typeScale.bodyMd, color: colors.onSurface },
+  note: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
+  link: { ...typeScale.monoSm, color: colors.tertiary },
+  empty: { ...typeScale.bodyMd, color: colors.onSurfaceVariant },
+  brand: { ...typeScale.labelSm, color: colors.onSurfaceVariant, marginTop: space.md },
+  disclaimer: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
 }

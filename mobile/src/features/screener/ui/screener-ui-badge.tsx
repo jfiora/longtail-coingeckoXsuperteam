@@ -1,7 +1,7 @@
 import { Text, View } from 'react-native'
 
 import type { Stance } from '@/lib/verdict'
-import { fonts, stanceTone, theme } from '@/theme/theme'
+import { colors, radii, space, stanceTone, typeScale } from '@/theme/theme'
 
 export function ScreenerUiBadge({ stance }: { stance: Stance }) {
   const tone = stanceTone[stance]
@@ -15,8 +15,8 @@ export function ScreenerUiBadge({ stance }: { stance: Stance }) {
 export function ScreenerUiContext({ label }: { label: string }) {
   const alert = /Thin|Off-hours|Spot|No tape/.test(label)
   const confirmed = label === 'Pool confirmed'
-  const fg = alert ? theme.amber : confirmed ? theme.emerald : theme.neutral
-  const bg = alert ? theme.amberTint : confirmed ? theme.emeraldTint : theme.neutralTint
+  const fg = alert ? colors.onWarningContainer : confirmed ? colors.onSuccessContainer : colors.onSurfaceVariant
+  const bg = alert ? colors.warningContainer : confirmed ? colors.successContainer : colors.surfaceContainer
   return (
     <View style={[styles.chip, { backgroundColor: bg, flexShrink: 1 }]}>
       <Text style={[styles.context, { color: fg }]}>{label}</Text>
@@ -26,17 +26,10 @@ export function ScreenerUiContext({ label }: { label: string }) {
 
 const styles = {
   chip: {
-    borderRadius: 6,
-    paddingHorizontal: 8,
+    borderRadius: radii.full,
+    paddingHorizontal: space.sm,
     paddingVertical: 3,
   },
-  label: {
-    fontFamily: fonts.sansBold,
-    fontSize: 11,
-    letterSpacing: 0.4,
-  },
-  context: {
-    fontFamily: fonts.sansSemi,
-    fontSize: 11,
-  },
+  label: typeScale.labelSm,
+  context: { ...typeScale.labelSm, letterSpacing: 0 },
 } as const

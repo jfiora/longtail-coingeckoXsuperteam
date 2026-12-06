@@ -7,6 +7,7 @@ import { cn } from 'heroui-native/utils'
 import { Pressable, View } from 'react-native'
 
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
+import { colors } from '@/theme/theme'
 
 export function AppClusterSwitcher({
   onSelectCluster,
@@ -29,9 +30,7 @@ export function AppClusterSwitcher({
             accessibilityRole="button"
             className={cn(
               'w-full flex-row items-center justify-between gap-3 rounded-2xl border px-4 py-3',
-              isSelected
-                ? 'border-blue-500 bg-blue-50 dark:bg-blue-950'
-                : 'border-neutral-200 bg-white dark:border-neutral-800 dark:bg-black',
+              isSelected ? 'border-crimson bg-crimson-soft' : 'border-outline-variant bg-surface-container-lowest',
             )}
             key={cluster.id}
             onPress={() => {
@@ -45,14 +44,11 @@ export function AppClusterSwitcher({
             <View className="flex-1 gap-1">
               <View className="flex-row items-center gap-2">
                 <Label
-                  className={cn(
-                    'text-base font-semibold',
-                    isSelected ? 'text-blue-700 dark:text-blue-300' : 'text-neutral-900 dark:text-white',
-                  )}
+                  className={cn('font-display-semi text-title-md', isSelected ? 'text-primary' : 'text-on-surface')}
                 >
                   {cluster.label}
                 </Label>
-                {isActive ? <Ionicons color="#22C55E" name="checkmark-circle" size={16} /> : null}
+                {isActive ? <Ionicons color={colors.success} name="checkmark-circle" size={16} /> : null}
               </View>
               <Description>{cluster.url || 'No RPC URL configured.'}</Description>
             </View>
