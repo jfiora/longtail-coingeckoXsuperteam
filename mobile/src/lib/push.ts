@@ -6,13 +6,7 @@ import type { Json } from './verify.ts'
 
 export type PushOp = 'register' | 'follow' | 'unfollow'
 
-export function pushPayload(input: {
-  op: PushOp
-  nonce: string
-  exp: number
-  asset: string
-  token: string
-}): Json {
+export function pushPayload(input: { op: PushOp; nonce: string; exp: number; asset: string; token: string }): Json {
   return {
     asset: input.asset,
     exp: input.exp,

@@ -7,7 +7,10 @@ const rows = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
 
 test('followed assets keep follow order and skip ids that are not on the screener', () => {
   const deck = pickDeck(rows, ['c', 'missing', 'a', 'c'], [{ id: 'b' }])
-  assert.deepEqual(deck.cards.map((row) => row.id), ['c', 'a'])
+  assert.deepEqual(
+    deck.cards.map((row) => row.id),
+    ['c', 'a'],
+  )
   assert.equal(deck.fromFollows, true)
 })
 
