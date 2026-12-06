@@ -41,15 +41,35 @@ La app abre en Follows. La barra es Feed, Screener, Follows, Record y Profile. S
 
 La clave de CoinGecko no entra en el APK. La app llama a `api-rs` y a `social`.
 
-Desarrollo en el emulador, contra la API local:
+Desarrollo en el emulador:
 
 ```bash
-./run-mobile.sh
+./run-mobile.sh --check   # verifica Node, JDK 17, Android SDK, emulador y AVD
+./run-mobile.sh           # emulador + build de desarrollo (expo run:android)
 ```
 
-Eso usa `http://10.0.2.2:8787`. Para sellar una tesis hace falta también `EXPO_PUBLIC_SOCIAL_URL` (en el emulador, `http://10.0.2.2:8790`) y `docker compose --profile social up -d --build social`.
+Por defecto la app apunta al demo público en https: `api` en `https://api-production-e29f050e.up.railway.app` y `social` en `https://social-production-b7aab98f.up.railway.app`. `--api-url` y `--social-url` (o `EXPO_PUBLIC_API_URL` y `EXPO_PUBLIC_SOCIAL_URL`) apuntan a otro origen. `--local` usa `http://10.0.2.2:8787` y `http://10.0.2.2:8790`; para eso corré `docker compose up -d --build api` y `docker compose --profile social up -d --build social`.
 
-El APK de release no acepta esas URLs. `scripts/release-apk.sh` solo acepta https público: rechaza localhost, la IP del emulador, la LAN y cualquier URL con query. `EXPO_PUBLIC_API_URL` para ese APK es `https://web-production-f8c49f90.up.railway.app/api`. `EXPO_PUBLIC_SOCIAL_URL` tiene que ser el origen https de `social`, no el proxy de la web. Ese origen todavía no está publicado: nginx no deja pasar `POST`. `mobile/.env.example` lista las variables de la app y no contiene claves.
+El script busca el SDK en `ANDROID_HOME`, `~/Library/Android/sdk` (macOS) o `~/Android/Sdk` (Linux), y el JDK 17 en `JAVA_HOME`, `/usr/libexec/java_home -v 17`, Homebrew, `/usr/lib/jvm` o `~/.jdk`. Si falta algo, imprime el comando exacto para instalarlo. `--create-avd` instala la imagen del sistema y crea el AVD `macrostrategy` (`arm64-v8a` en Apple Silicon). `--metro-only` levanta solo Metro; `--no-emulator` no inicia el emulador. El log del emulador queda en `$TMPDIR/longtail-emulator.log`. `./run-mobile.sh --help` lista todo.
+
+### MacBook con Apple Silicon (M1 o posterior)
+
+```bash
+brew install node@22 && brew link --overwrite node@22
+brew install --cask zulu@17 android-studio
+```
+
+Abrí Android Studio una vez y completá el asistente; instala el SDK en `~/Library/Android/sdk`. En Settings > Languages & Frameworks > Android SDK > SDK Tools, marcá *Android SDK Command-line Tools (latest)* y *Android Emulator*. Después:
+
+```bash
+./run-mobile.sh --check
+./run-mobile.sh --create-avd   # instala system-images;android-36;google_apis;arm64-v8a y crea el AVD
+./run-mobile.sh                # las próximas veces alcanza con esto
+```
+
+Funciona con el bash 3.2 que trae macOS. La app usa el demo público; no hace falta Docker en la Mac.
+
+El APK de release no acepta esas URLs. `scripts/release-apk.sh` solo acepta https público: rechaza localhost, la IP del emulador, la LAN y cualquier URL con query. `EXPO_PUBLIC_API_URL` para ese APK es `https://web-production-f8c49f90.up.railway.app/api`. `EXPO_PUBLIC_SOCIAL_URL` tiene que ser el origen https de `social`, no el proxy de la web. El demo público de `social` es `https://social-production-b7aab98f.up.railway.app`; va directo porque nginx no deja pasar `POST`. `mobile/.env.example` lista las variables de la app y no contiene claves.
 
 ## How Coingecko API is used
 
