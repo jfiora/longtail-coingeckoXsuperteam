@@ -4,14 +4,14 @@ import { Tabs } from 'expo-router/js-tabs'
 import { AppProviders } from '@/features/core/data-access/app-providers'
 import { useTheme } from '@/features/shell/data-access/use-theme'
 import { ShellUiTabBar } from '@/features/shell/ui/shell-ui-tab-bar'
-import { useEditorialFonts } from '@/theme/use-editorial-fonts'
+import { useReceiptsFonts } from '@/theme/use-receipts-fonts'
 
 export const unstable_settings = {
   anchor: 'follows',
 }
 
 export default function Layout() {
-  const ready = useEditorialFonts()
+  const ready = useReceiptsFonts()
   if (!ready) return null
   return (
     <AppProviders>
