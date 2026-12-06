@@ -9,7 +9,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated'
 
-import { fonts, theme } from '@/theme/theme'
+import { colors, radii, space, typeScale } from '@/theme/theme'
 
 export function ScreenerUiModeSwitch({ pro, onChange }: { pro: boolean; onChange: (next: boolean) => void }) {
   const reduced = useReducedMotion()
@@ -45,7 +45,7 @@ export function ScreenerUiModeSwitch({ pro, onChange }: { pro: boolean; onChange
         onPress={() => select(false)}
         style={styles.segment}
       >
-        <Text style={[styles.label, { color: pro ? theme.muted : theme.crimson }]}>Simple</Text>
+        <Text style={[styles.label, { color: pro ? colors.onSurfaceVariant : colors.primary }]}>Simple</Text>
       </Pressable>
       <Pressable
         accessibilityRole="tab"
@@ -53,7 +53,7 @@ export function ScreenerUiModeSwitch({ pro, onChange }: { pro: boolean; onChange
         onPress={() => select(true)}
         style={styles.segment}
       >
-        <Text style={[styles.label, { color: pro ? theme.crimson : theme.muted }]}>Pro</Text>
+        <Text style={[styles.label, { color: pro ? colors.primary : colors.onSurfaceVariant }]}>Pro</Text>
       </Pressable>
     </View>
   )
@@ -61,22 +61,22 @@ export function ScreenerUiModeSwitch({ pro, onChange }: { pro: boolean; onChange
 
 const styles = {
   track: {
-    backgroundColor: theme.subtle,
-    borderRadius: 14,
+    backgroundColor: colors.surfaceContainerLowest,
+    borderColor: colors.hairline,
+    borderRadius: radii.full,
+    borderWidth: 1,
     flexDirection: 'row' as const,
-    padding: 4,
+    padding: space.xs,
     position: 'relative' as const,
   },
   indicator: {
-    backgroundColor: theme.card,
-    borderColor: theme.crimson,
-    borderRadius: 10,
-    borderWidth: 1,
-    bottom: 4,
-    left: 4,
+    backgroundColor: colors.crimsonSoft,
+    borderRadius: radii.full,
+    bottom: space.xs,
+    left: space.xs,
     position: 'absolute' as const,
-    top: 4,
+    top: space.xs,
   },
-  segment: { alignItems: 'center' as const, flex: 1, paddingVertical: 10, zIndex: 1 },
-  label: { fontFamily: fonts.sansSemi, fontSize: 14 },
+  segment: { alignItems: 'center' as const, flex: 1, paddingVertical: space.sm + 2, zIndex: 1 },
+  label: typeScale.labelLg,
 }

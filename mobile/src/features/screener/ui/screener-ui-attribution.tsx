@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import { updatedAgo } from '@/lib/api-cache'
-import { fonts, theme } from '@/theme/theme'
+import { colors, space, typeScale } from '@/theme/theme'
 
 function useNow(everyMs: number): number {
   const [now, setNow] = useState(() => Date.now())
@@ -38,7 +38,7 @@ export function ScreenerUiAttribution({ fetchedAt, updatedAt }: { fetchedAt?: st
 }
 
 const styles = {
-  block: { alignItems: 'center' as const, gap: 4, paddingVertical: 16 },
-  brand: { color: theme.slate, fontFamily: fonts.sansSemi, fontSize: 12, textAlign: 'center' as const },
-  meta: { color: theme.muted, fontFamily: fonts.sans, fontSize: 12, textAlign: 'center' as const },
+  block: { alignItems: 'center' as const, gap: space.xs, paddingVertical: space.lg },
+  brand: { ...typeScale.labelSm, color: colors.onSurfaceVariant, textAlign: 'center' as const },
+  meta: { ...typeScale.bodySm, color: colors.onSurfaceVariant, textAlign: 'center' as const },
 }

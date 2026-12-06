@@ -29,11 +29,11 @@ export function WalletFeatureSignMessage({
         <Button.Label>{isPending ? 'Waiting for wallet…' : 'Sign with wallet'}</Button.Label>
       </Button>
       {data ? (
-        <Text selectable className="text-xs text-green-600">
+        <Text selectable className="font-mono text-body-sm text-success">
           Signed payload (base64): {ellipsify(data, 10)}
         </Text>
       ) : null}
-      {error ? <Text className="text-xs text-red-500">{formatError(error)}</Text> : null}
+      {error ? <Text className="font-body text-body-sm text-error">{formatError(error)}</Text> : null}
     </Card>
   )
 }

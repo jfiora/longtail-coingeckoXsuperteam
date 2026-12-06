@@ -2,7 +2,7 @@ import { ScrollView, View } from 'react-native'
 import type { PropsWithChildren } from 'react'
 import { cn } from 'heroui-native/utils'
 
-import { theme } from '@/theme/theme'
+import { colors } from '@/theme/theme'
 
 type ShellUiPageProps = PropsWithChildren<{
   centered?: boolean
@@ -14,7 +14,7 @@ export function ShellUiPage({ centered, contentClassName, contentContainerClassN
   return (
     <ScrollView
       className="flex-1"
-      style={{ backgroundColor: theme.bg }}
+      style={{ backgroundColor: colors.background }}
       contentContainerStyle={{ flexGrow: 1 }}
       contentContainerClassName={cn(
         'gap-6 px-4 py-2',

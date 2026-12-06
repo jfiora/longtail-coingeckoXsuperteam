@@ -33,7 +33,7 @@ export function SettingsFeatureEntry() {
             <Card className="gap-2 p-5">
               <View className="flex-row items-center gap-2">
                 <Ionicons color={tintColor} name="server-outline" size={22} />
-                <Card.Title className="flex-1 text-xl font-bold">Cluster</Card.Title>
+                <Card.Title className="flex-1 font-display-semi text-headline-md text-on-surface">Cluster</Card.Title>
                 <Ionicons color={tintColor} name="chevron-forward" size={18} />
               </View>
               <Card.Description className="leading-relaxed">RPC and wallet authorization target.</Card.Description>
@@ -42,7 +42,7 @@ export function SettingsFeatureEntry() {
         </Link>
         <ShellUiThemeSwitcher />
       </View>
-      <Text className="w-full py-3 text-center text-muted">{`${appName} v${appVersion}`}</Text>
+      <Text className="w-full py-3 text-center font-body text-body-sm text-muted">{`${appName} v${appVersion}`}</Text>
     </ShellUiPage>
   )
 }

@@ -2,14 +2,20 @@ import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import * as Haptics from 'expo-haptics'
 import * as Sharing from 'expo-sharing'
-import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated'
 import { captureRef } from 'react-native-view-shot'
 
 import { ellipsify } from '@/features/wallet/util/ellipsify'
 import { shownPrice, sideLabel, whenText, type StoredCall } from '@/lib/call'
 import { evidenceLines } from '@/lib/track'
 import { explorerTx } from '@/lib/verify'
-import { fonts, theme } from '@/theme/theme'
+import { colors, fonts, space, surfaces, typeScale } from '@/theme/theme'
 import { VerdictStamp } from './call-feature-stamp'
 
 function Line({ label, value }: { label: string; value: string }) {
@@ -92,7 +98,7 @@ export function ResolvedCall({ call }: { call: StoredCall }) {
         accessibilityRole="button"
         disabled={sharing}
         onPress={() => void share()}
-        style={({ pressed }) => [styles.button, { backgroundColor: pressed ? theme.crimsonPressed : theme.crimson }]}
+        style={({ pressed }) => [styles.button, { backgroundColor: pressed ? colors.crimson : colors.primary }]}
       >
         <Text style={styles.buttonLabel}>{sharing ? 'Preparing the card…' : 'Share proof'}</Text>
       </Pressable>
@@ -102,25 +108,18 @@ export function ResolvedCall({ call }: { call: StoredCall }) {
 }
 
 const styles = {
-  block: { gap: 10 },
-  card: {
-    backgroundColor: theme.card,
-    borderColor: theme.border,
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 8,
-    padding: 16,
-  },
-  kicker: { color: theme.crimson, fontFamily: fonts.sansBold, fontSize: 12, letterSpacing: 0.6 },
-  asset: { color: theme.ink, fontFamily: fonts.monoBold, fontSize: 18 },
-  row: { flexDirection: 'row' as const, gap: 12, justifyContent: 'space-between' as const },
-  label: { color: theme.slate, flex: 1, fontFamily: fonts.sans, fontSize: 13 },
-  value: { color: theme.ink, fontFamily: fonts.monoMedium, fontSize: 13, textAlign: 'right' as const },
-  link: { color: theme.muted, fontFamily: fonts.mono, fontSize: 11 },
-  brand: { color: theme.slate, fontFamily: fonts.sansSemi, fontSize: 12, marginTop: 4 },
-  disclaimer: { color: theme.muted, fontFamily: fonts.sans, fontSize: 11 },
-  note: { color: theme.slate, fontFamily: fonts.sans, fontSize: 12, lineHeight: 18 },
-  button: { alignItems: 'center' as const, borderRadius: 12, paddingVertical: 12 },
-  buttonLabel: { color: '#FFFFFF', fontFamily: fonts.sansSemi, fontSize: 15 },
-  error: { color: theme.amber, fontFamily: fonts.sans, fontSize: 13 },
+  block: { gap: space.md - 2 },
+  card: { ...surfaces.card, gap: space.sm, padding: space.lg },
+  kicker: { ...typeScale.labelSm, color: colors.primary, textTransform: 'uppercase' as const },
+  asset: { ...typeScale.titleLg, color: colors.onSurface, fontFamily: fonts.monoBold },
+  row: { flexDirection: 'row' as const, gap: space.md, justifyContent: 'space-between' as const },
+  label: { ...typeScale.bodySm, color: colors.onSurfaceVariant, flex: 1 },
+  value: { ...typeScale.monoMd, color: colors.onSurface, textAlign: 'right' as const },
+  link: { ...typeScale.monoSm, color: colors.onSurfaceVariant },
+  brand: { ...typeScale.labelSm, color: colors.onSurfaceVariant, marginTop: space.xs },
+  disclaimer: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
+  note: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
+  button: surfaces.primaryButton,
+  buttonLabel: { ...typeScale.labelLg, color: colors.onPrimary },
+  error: { ...typeScale.bodySm, color: colors.warning },
 }

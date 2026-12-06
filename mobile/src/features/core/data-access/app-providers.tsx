@@ -9,7 +9,7 @@ import type { PropsWithChildren, ReactNode } from 'react'
 import { ClusterProvider, useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { createClusterProps } from '@/features/cluster/data-access/create-cluster-props'
 import { ShellUiThemeStatusBar } from '@/features/shell/ui/shell-ui-theme-status-bar'
-import { theme } from '@/theme/theme'
+import { colors } from '@/theme/theme'
 
 const identity: AppIdentity = { name: 'MacroStrategy', uri: 'macrostrategy://app' }
 const queryClient = new QueryClient()
@@ -34,7 +34,7 @@ function AppWalletProviders({ children }: PropsWithChildren) {
 
   return (
     <MobileWalletProvider cluster={cluster} identity={identity}>
-      <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <View style={{ flex: 1, backgroundColor: colors.background }}>
         {children}
         <ShellUiThemeStatusBar />
       </View>

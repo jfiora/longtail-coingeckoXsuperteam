@@ -29,9 +29,7 @@ test('an unresolved call has no evidence card', () => {
 })
 
 test('a resolved card cites the call and the attribution, with no betting words', () => {
-  const lines = evidenceLines(
-    call({ result: 'win', resolvePrice: 110, price: 100, side: 'short', asset: 'ethereum' }),
-  )
+  const lines = evidenceLines(call({ result: 'win', resolvePrice: 110, price: 100, side: 'short', asset: 'ethereum' }))
   assert.ok(lines)
   assert.equal(lines[0], 'ethereum')
   assert.equal(lines[1], 'Bearish')

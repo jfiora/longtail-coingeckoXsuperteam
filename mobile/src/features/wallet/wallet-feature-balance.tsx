@@ -36,7 +36,7 @@ export function WalletFeatureBalance({ account }: { account: Account }) {
         <View className="gap-1">
           <View className="flex-row items-center gap-2">
             <Ionicons color={tintColor} name="cash-outline" size={22} />
-            <Card.Title className="flex-1 text-xl font-bold">Balance</Card.Title>
+            <Card.Title className="flex-1 font-display-semi text-headline-md text-on-surface">Balance</Card.Title>
             <Pressable
               accessibilityLabel="Refresh balance"
               disabled={balance.isFetching}
@@ -47,9 +47,9 @@ export function WalletFeatureBalance({ account }: { account: Account }) {
           </View>
         </View>
         <View className="gap-1">
-          <Text className="text-2xl font-bold text-neutral-900 text-right dark:text-white">{balanceText}</Text>
+          <Text className="font-mono-bold text-headline-md text-right text-on-surface">{balanceText}</Text>
           {isStale ? (
-            <Text className="text-right text-sm text-neutral-500 dark:text-neutral-400">
+            <Text className="text-right font-body text-body-md text-on-surface-variant">
               Last known value; refresh failed
             </Text>
           ) : null}

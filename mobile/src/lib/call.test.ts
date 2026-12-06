@@ -82,13 +82,16 @@ test('a signed rwa payload names the kind and leaves the memo terms alone', () =
     canonical(withEngine),
     '{"asset":"nvidia-2","at":"2026-12-05T18:00:00.000Z","engine":"short","exp":1764950700,"expiresAt":"2026-12-05T19:00:00.000Z","nonce":"0123456789abcdef0123456789abcdef","price":106.2,"side":"long","tx":"sig","v":1}',
   )
-  assert.equal(canonical(termsJson(terms)), canonical({
-    asset: 'nvidia-2',
-    at: terms.at,
-    expiresAt: terms.expiresAt,
-    price: 106.2,
-    side: 'long',
-  }))
+  assert.equal(
+    canonical(termsJson(terms)),
+    canonical({
+      asset: 'nvidia-2',
+      at: terms.at,
+      expiresAt: terms.expiresAt,
+      price: 106.2,
+      side: 'long',
+    }),
+  )
 })
 
 test('labels stay empty when the value is missing', () => {
@@ -153,7 +156,10 @@ test('a stored call with no price renders empty, never 0', () => {
   assert.equal(resolved.kind, 'rwa')
   assert.equal(resolved.resolveProxy, true)
   assert.equal(shownPrice(readStoredCall({ ...base, price: 100, result: 'loss', resolvePrice: 0 }).resolvePrice), EMPTY)
-  assert.equal(shownPrice(readStoredCall({ ...base, price: 100, result: 'flat', resolvePrice: null }).resolvePrice), EMPTY)
+  assert.equal(
+    shownPrice(readStoredCall({ ...base, price: 100, result: 'flat', resolvePrice: null }).resolvePrice),
+    EMPTY,
+  )
   assert.throws(() => readStoredCall({ ...base, cluster: 'mainnet', price: 1 }), /could not be read/)
   assert.throws(() => readStoredCall({ ...base, price: 1, result: 'draw' }), /could not be read/)
 })
@@ -184,20 +190,29 @@ test('submit and fetch read the stored call, and the server message is kept', as
   const call = await submitCall('http://social.test', { payload: { asset: 'bitcoin' } }, fetchImpl)
   assert.equal(call.id, stored.id)
   assert.match(posted, /bitcoin/)
-  await assert.rejects(() => submitCall('http://social.test/missing', {}, fetchImpl), (error: unknown) => {
-    assert.ok(error instanceof SocialError)
-    assert.equal(error.status, 400)
-    assert.equal(error.message, 'The memo is missing.')
-    return true
-  })
-  const got = await fetchCall('http://social.test', stored.id, (async () =>
-    new Response(JSON.stringify(stored), { status: 200 })) as typeof fetch)
+  await assert.rejects(
+    () => submitCall('http://social.test/missing', {}, fetchImpl),
+    (error: unknown) => {
+      assert.ok(error instanceof SocialError)
+      assert.equal(error.status, 400)
+      assert.equal(error.message, 'The memo is missing.')
+      return true
+    },
+  )
+  const got = await fetchCall(
+    'http://social.test',
+    stored.id,
+    (async () => new Response(JSON.stringify(stored), { status: 200 })) as typeof fetch,
+  )
   assert.equal(got.expiresAt, stored.expiresAt)
   assert.equal(got.price, 106.2)
 })
 
 test('confirmation waits until devnet says confirmed', async () => {
-  const bodies = [{ result: { value: [null] } }, { result: { value: [{ err: null, confirmationStatus: 'confirmed' }] } }]
+  const bodies = [
+    { result: { value: [null] } },
+    { result: { value: [{ err: null, confirmationStatus: 'confirmed' }] } },
+  ]
   let calls = 0
   const fetchImpl = (async () =>
     new Response(JSON.stringify(bodies[calls++] ?? bodies[1]), { status: 200 })) as typeof fetch

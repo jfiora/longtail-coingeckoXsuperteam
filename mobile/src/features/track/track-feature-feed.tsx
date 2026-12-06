@@ -6,20 +6,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { errorText, useScreener } from '@/features/screener/data-access/api-client'
 import { ScreenerUiError, ScreenerUiLoading } from '@/features/screener/ui/screener-ui-state'
-import { DEVICE_FOLLOWS, followSnapshot, listFollowed, subscribeFollows } from '@/features/follow/data-access/follow-store'
+import {
+  DEVICE_FOLLOWS,
+  followSnapshot,
+  listFollowed,
+  subscribeFollows,
+} from '@/features/follow/data-access/follow-store'
 import { pickDeck } from '@/lib/deck'
 import { moveOf, priceText } from '@/lib/screener'
 import type { ScreenerRow } from '@/lib/api-types'
 import { briefRows, buildVerdict } from '@/lib/verdict'
-import { fonts, stanceTone, theme } from '@/theme/theme'
+import { colors, moveTone, radii, space, stanceTone, surfaces, typeScale } from '@/theme/theme'
 import { TrackRecordDock } from './track-feature-board'
-
-const moveTone = {
-  up: theme.emerald,
-  down: theme.cobalt,
-  flat: theme.neutral,
-  none: theme.muted,
-} as const
 
 function ReelCard({ row, height, index, total }: { row: ScreenerRow; height: number; index: number; total: number }) {
   const verdict = buildVerdict(row)
@@ -76,9 +74,7 @@ export function TrackFeatureFeed() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <TrackRecordDock />
-      <Text style={styles.source}>
-        {deck.fromFollows ? 'Your follows' : 'No follows yet. This is today’s brief.'}
-      </Text>
+      <Text style={styles.source}>{deck.fromFollows ? 'Your follows' : 'No follows yet. This is today’s brief.'}</Text>
       <View style={styles.stage} onLayout={(event) => setPageHeight(event.nativeEvent.layout.height)}>
         {screener.isPending && !screener.data ? <ScreenerUiLoading label="Loading the deck…" /> : null}
         {screener.isError && !screener.data ? (
@@ -107,30 +103,34 @@ export function TrackFeatureFeed() {
 }
 
 const styles = {
-  screen: { backgroundColor: theme.bg, flex: 1 },
-  source: { color: theme.slate, fontFamily: fonts.sans, fontSize: 13, paddingHorizontal: 20, paddingVertical: 8 },
-  stage: { flex: 1 },
-  page: { justifyContent: 'center' as const, paddingHorizontal: 28 },
-  count: { color: theme.muted, fontFamily: fonts.mono, fontSize: 12, marginBottom: 12 },
-  ticker: { color: theme.ink, fontFamily: fonts.sansBold, fontSize: 48 },
-  name: { color: theme.slate, fontFamily: fonts.sans, fontSize: 16, marginTop: 4 },
-  stance: { alignSelf: 'flex-start' as const, borderRadius: 8, marginTop: 18, paddingHorizontal: 12, paddingVertical: 6 },
-  stanceWord: { fontFamily: fonts.sansBold, fontSize: 16, letterSpacing: 0.4 },
-  price: { color: theme.ink, fontFamily: fonts.monoBold, fontSize: 36, marginTop: 22 },
-  move: { fontFamily: fonts.mono, fontSize: 16, marginTop: 6 },
-  proxy: { color: theme.muted, fontFamily: fonts.sans, fontSize: 13, marginTop: 8 },
-  watch: { color: theme.ink, fontFamily: fonts.sans, fontSize: 22, lineHeight: 30, marginTop: 22 },
-  open: {
-    alignSelf: 'flex-start' as const,
-    backgroundColor: theme.crimson,
-    borderRadius: 12,
-    marginTop: 28,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+  screen: { backgroundColor: colors.background, flex: 1 },
+  source: {
+    ...typeScale.bodySm,
+    color: colors.onSurfaceVariant,
+    paddingHorizontal: space.xl - 4,
+    paddingVertical: space.sm,
   },
-  openLabel: { color: '#FFFFFF', fontFamily: fonts.sansSemi, fontSize: 15 },
-  hint: { color: theme.muted, fontFamily: fonts.sans, fontSize: 13, marginTop: 18 },
-  brand: { color: theme.slate, fontFamily: fonts.sansSemi, fontSize: 12, marginTop: 28 },
-  disclaimer: { color: theme.muted, fontFamily: fonts.sans, fontSize: 12, marginTop: 4 },
-  empty: { color: theme.slate, fontFamily: fonts.sans, fontSize: 16, lineHeight: 24, padding: 28 },
+  stage: { flex: 1 },
+  page: { justifyContent: 'center' as const, paddingHorizontal: space.xl + 4 },
+  count: { ...typeScale.monoSm, color: colors.onSurfaceVariant, marginBottom: space.md },
+  ticker: { ...typeScale.displayLg, color: colors.onSurface },
+  name: { ...typeScale.bodyMd, color: colors.onSurfaceVariant, marginTop: space.xs },
+  stance: {
+    alignSelf: 'flex-start' as const,
+    borderRadius: radii.full,
+    marginTop: space.lg + 2,
+    paddingHorizontal: space.md,
+    paddingVertical: space.xs + 2,
+  },
+  stanceWord: { ...typeScale.labelLg, letterSpacing: 0.4 },
+  price: { ...typeScale.monoDisplay, color: colors.onSurface, marginTop: space.xl - 2 },
+  move: { ...typeScale.monoMd, marginTop: space.xs + 2 },
+  proxy: { ...typeScale.bodySm, color: colors.onSurfaceVariant, marginTop: space.sm },
+  watch: { ...typeScale.headlineMd, color: colors.onSurface, marginTop: space.xl - 2 },
+  open: { ...surfaces.primaryButton, alignSelf: 'flex-start' as const, marginTop: space.xl + 4 },
+  openLabel: { ...typeScale.labelLg, color: colors.onPrimary },
+  hint: { ...typeScale.bodySm, color: colors.onSurfaceVariant, marginTop: space.lg + 2 },
+  brand: { ...typeScale.labelSm, color: colors.onSurfaceVariant, marginTop: space.xl + 4 },
+  disclaimer: { ...typeScale.bodySm, color: colors.onSurfaceVariant, marginTop: space.xs },
+  empty: { ...typeScale.bodyMd, color: colors.onSurfaceVariant, padding: space.xl + 4 },
 }

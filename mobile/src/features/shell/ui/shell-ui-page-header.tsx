@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import type { ComponentProps, ReactNode } from 'react'
 import { Text, View } from 'react-native'
 
-import { fonts } from '@/theme/theme'
+import { typeScale } from '@/theme/theme'
 
 export function ShellUiPageHeader({
   description = null,
@@ -17,10 +17,10 @@ export function ShellUiPageHeader({
     <View className="gap-2">
       <View className="flex-row items-center gap-3">
         {icon}
-        <Text className="flex-1 text-3xl font-semibold text-neutral-900 dark:text-white">{title}</Text>
+        <Text className="flex-1 font-display text-display-lg-mobile text-on-surface">{title}</Text>
       </View>
       {typeof description === 'string' ? (
-        <Text className="text-base leading-6 text-neutral-600 dark:text-neutral-300">{description}</Text>
+        <Text className="font-body text-body-md text-on-surface-variant">{description}</Text>
       ) : (
         description
       )}
@@ -42,7 +42,7 @@ export function ShellUiHeaderTitle({
   return (
     <View style={{ alignItems: 'center', flexDirection: 'row', gap: 8 }}>
       <Ionicons color={tintColor} name={icon} size={22} />
-      <Text style={{ color: foregroundColor, fontFamily: fonts.sansSemi, fontSize: 20 }}>{title}</Text>
+      <Text style={{ ...typeScale.headlineMd, color: foregroundColor }}>{title}</Text>
     </View>
   )
 }

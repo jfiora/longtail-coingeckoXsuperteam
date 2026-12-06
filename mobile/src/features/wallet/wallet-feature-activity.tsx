@@ -125,7 +125,7 @@ function WalletFeatureActivityList({ account }: { account: Account }) {
             <View className="flex-row items-center justify-between gap-3">
               <View className="flex-row items-center gap-2">
                 <Ionicons color={tintColor} name="time-outline" size={22} />
-                <Card.Title className="text-xl font-bold">Activity</Card.Title>
+                <Card.Title className="font-display-semi text-headline-md text-on-surface">Activity</Card.Title>
               </View>
               <Button
                 accessibilityLabel="Refresh activity"
@@ -149,21 +149,19 @@ function WalletFeatureActivityList({ account }: { account: Account }) {
       </Card>
 
       {activity.isLoading ? (
-        <Text className="text-sm text-neutral-600 dark:text-neutral-300">Loading activity...</Text>
+        <Text className="font-body text-body-md text-on-surface-variant">Loading activity...</Text>
       ) : transactions === undefined ? (
         // Without this branch a failed read falls through to the empty state and claims there is
         // no activity, which is indistinguishable from a genuinely empty history.
-        <Text className="text-sm text-neutral-600 dark:text-neutral-300">Unable to load activity.</Text>
+        <Text className="font-body text-body-md text-on-surface-variant">Unable to load activity.</Text>
       ) : groups.length ? (
         <View className="gap-5">
           {isStale ? (
-            <Text className="text-sm text-neutral-500 dark:text-neutral-400">Last known activity; refresh failed</Text>
+            <Text className="font-body text-body-md text-on-surface-variant">Last known activity; refresh failed</Text>
           ) : null}
           {groups.map((group) => (
             <View className="gap-3" key={group.dateKey}>
-              <Text className="text-sm font-semibold uppercase text-neutral-500 dark:text-neutral-400">
-                {group.title}
-              </Text>
+              <Text className="font-label text-label-sm uppercase text-on-surface-variant">{group.title}</Text>
               <Card className="w-full gap-3 p-4">
                 <Card.Body className="gap-4">
                   {group.transactions.map((transaction) => {
@@ -187,7 +185,7 @@ function WalletFeatureActivityList({ account }: { account: Account }) {
                               accessibilityRole="link"
                               onPress={() => void Linking.openURL(explorerUrl)}
                             >
-                              <Text className="font-mono text-base font-semibold text-blue-600 underline dark:text-blue-400">
+                              <Text className="font-mono-bold text-mono-md text-tertiary underline">
                                 {ellipsify(transaction.signature)}
                               </Text>
                             </Pressable>
@@ -198,10 +196,10 @@ function WalletFeatureActivityList({ account }: { account: Account }) {
                           </Chip>
                         </View>
                         <View className="flex-row items-center justify-between gap-3">
-                          <Text className="flex-1 text-sm text-neutral-600 dark:text-neutral-300">
+                          <Text className="flex-1 font-body text-body-md text-on-surface-variant">
                             Slot {transaction.slot.toLocaleString()}
                           </Text>
-                          <Text className="text-right text-sm text-neutral-600 dark:text-neutral-300">
+                          <Text className="text-right font-body text-body-md text-on-surface-variant">
                             {formatTime(transaction.blockTime)}
                           </Text>
                         </View>
@@ -214,7 +212,7 @@ function WalletFeatureActivityList({ account }: { account: Account }) {
           ))}
         </View>
       ) : (
-        <Text className="text-sm text-neutral-600 dark:text-neutral-300">No recent activity found.</Text>
+        <Text className="font-body text-body-md text-on-surface-variant">No recent activity found.</Text>
       )}
     </View>
   )
