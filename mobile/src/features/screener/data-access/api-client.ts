@@ -59,6 +59,10 @@ export function useTape(path: string | null) {
  * Session desk for one RWA: NYSE close, Solana pool reserve, trades, issuers. Read from the default `/weekend`
  * body, which api-rs keeps warm and every RWA detail shares; `/weekend?ids=` only when the asset is not in it.
  */
+export function useSessionDesk() {
+  return useCachedGet<SessionDeskResponse>('/weekend', 60_000)
+}
+
 export function useSessionAsset(id: string | null) {
   const all = useCachedGet<SessionDeskResponse>(id == null ? null : '/weekend', 60_000)
   const fromAll = all.data?.assets?.find((a) => a.id === id) ?? null

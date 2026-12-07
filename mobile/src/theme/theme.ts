@@ -177,3 +177,135 @@ export const stanceTone = {
   BEARISH: { fg: colors.onTertiaryContainer, bg: colors.tertiaryContainer },
   WAIT: { fg: colors.onSurfaceVariant, bg: colors.surfaceContainer },
 } as const
+
+/**
+ * Extended brand & hero monolith palette from DESIGN_SYSTEM.md:
+ * Strategy Bitcoin Flame, Obsidian Hero Dark, Crimson Brief Monolith, Phantom, and Share Card themes.
+ */
+export const brand = {
+  btcOrange: '#F7931A',
+  ember: '#FF6B00',
+  goldCore: '#FFE45E',
+  flameCoreLight: '#FFF8C9',
+  flameMidGold: '#FFD23F',
+  flameRed: '#FF3B1F',
+  flameDeep: '#B80024',
+  laserRed: '#FF1744',
+
+  obsidian: '#130B0A',
+  obsidianSplash: '#120B0D',
+  obsidianHotStart: '#1C0508',
+  obsidianHotMid: '#120406',
+  obsidianHotEnd: '#260904',
+  obsidianBriefSheet: '#130206',
+
+  briefStage: '#090103',
+  briefHeader: '#0D0104',
+  briefCardStart: '#C8062B',
+  briefCardMid: '#8F001B',
+  briefCardEnd: '#230108',
+  briefAccent: '#FF335C',
+  briefRose: '#FFD5DF',
+  briefRoseLight: '#FFB8C6',
+  briefRoseMuted: '#FFB3C1',
+  briefText: '#FFF8F8',
+
+  mintGlow: '#5DF2A2',
+  roseNeg: '#FF6B81',
+  roseNegLight: '#FF8FA3',
+  amberWarn: '#FFB84D',
+  amberGold: '#FFB347',
+
+  phantomPurple: '#512DA8',
+  phantomPurpleDark: '#4527A0',
+  phantomLavender: '#AB9FF2',
+
+  dockLight: 'rgba(255, 250, 249, 0.95)',
+  dockLightStroke: 'rgba(184, 29, 43, 0.22)',
+  dockDark: 'rgba(65, 3, 15, 0.95)',
+  dockDarkStroke: 'rgba(255, 157, 170, 0.35)',
+  cyberDot: 'rgba(147, 0, 25, 0.08)',
+} as const
+
+export type ShareCardThemeId = 'orange' | 'crimson' | 'edgar'
+
+export const shareCardThemes: Record<
+  ShareCardThemeId,
+  {
+    id: ShareCardThemeId
+    label: string
+    swatch: string
+    bgStart: string
+    bgMid: string
+    bgEnd: string
+    border: string
+    textPrimary: string
+    textMuted: string
+    hairline: string
+    accent: string
+    brandBlockBg: string
+    brandBlockText: string
+    flare: string
+    pnlUp: string
+    pnlDown: string
+    isLight: boolean
+  }
+> = {
+  orange: {
+    id: 'orange',
+    label: 'Strategy₿',
+    swatch: '#F7931A',
+    bgStart: '#12100E',
+    bgMid: '#09090B',
+    bgEnd: '#1D0F04',
+    border: 'rgba(247, 147, 26, 0.42)',
+    textPrimary: '#FFFFFF',
+    textMuted: 'rgba(255, 255, 255, 0.58)',
+    hairline: 'rgba(255, 255, 255, 0.14)',
+    accent: '#F7931A',
+    brandBlockBg: '#F7931A',
+    brandBlockText: '#09090B',
+    flare: 'rgba(247, 147, 26, 0.24)',
+    pnlUp: '#5DF2A2',
+    pnlDown: '#FF6B81',
+    isLight: false,
+  },
+  crimson: {
+    id: 'crimson',
+    label: 'Crimson Seal',
+    swatch: '#DC143C',
+    bgStart: '#7A0018',
+    bgMid: '#240108',
+    bgEnd: '#0A0103',
+    border: 'rgba(255, 130, 152, 0.36)',
+    textPrimary: '#FFF8F8',
+    textMuted: 'rgba(255, 213, 223, 0.68)',
+    hairline: 'rgba(255, 255, 255, 0.16)',
+    accent: '#FF335C',
+    brandBlockBg: '#FF335C',
+    brandBlockText: '#FFFFFF',
+    flare: 'rgba(255, 51, 92, 0.28)',
+    pnlUp: '#5DF2A2',
+    pnlDown: '#FF6B81',
+    isLight: false,
+  },
+  edgar: {
+    id: 'edgar',
+    label: 'Editorial',
+    swatch: '#FAF7F4',
+    bgStart: '#FFFFFF',
+    bgMid: '#FAF7F4',
+    bgEnd: '#F3ECE6',
+    border: 'rgba(20, 14, 15, 0.18)',
+    textPrimary: '#110C0D',
+    textMuted: '#5C4E50',
+    hairline: 'rgba(17, 12, 13, 0.14)',
+    accent: '#D90429',
+    brandBlockBg: '#F7931A',
+    brandBlockText: '#FFFFFF',
+    flare: 'rgba(247, 147, 26, 0.14)',
+    pnlUp: '#15803D',
+    pnlDown: '#C8062B',
+    isLight: true,
+  },
+}

@@ -1,28 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
-import * as Haptics from 'expo-haptics'
-import * as Sharing from 'expo-sharing'
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withSequence,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated'
-import { captureRef } from 'react-native-view-shot'
+import MaterialIcons from '@expo/vector-icons/MaterialIcons'
+import { useState } from 'react'
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native'
 
+import { SheenSweep } from '@/features/design/ui/macro-brand-lockup'
+import { ShareReceiptModal } from '@/features/design/ui/share-receipt-modal'
 import { ellipsify } from '@/features/wallet/util/ellipsify'
-import { shownPrice, sideLabel, whenText, type StoredCall } from '@/lib/call'
+import { resultLabel, shownPrice, sideLabel, whenText, type StoredCall } from '@/lib/call'
 import { evidenceLines } from '@/lib/track'
 import { explorerTx } from '@/lib/verify'
-import { colors, fonts, space, surfaces, typeScale } from '@/theme/theme'
+import { colors, fonts, radii } from '@/theme/theme'
 import { VerdictStamp } from './call-feature-stamp'
 
 function Line({ label, value }: { label: string; value: string }) {
   return (
-    <View style={styles.row}>
-      <Text style={styles.label}>{label}</Text>
-      <Text selectable style={styles.value}>
+    <View style={styles.gridCol}>
+      <Text style={styles.gridLabel}>{label}</Text>
+      <Text numberOfLines={1} selectable style={styles.gridValue}>
         {value}
       </Text>
     </View>
@@ -30,96 +23,94 @@ function Line({ label, value }: { label: string; value: string }) {
 }
 
 export function ResolvedCall({ call }: { call: StoredCall }) {
-  const card = useRef<View>(null)
-  const scale = useSharedValue(1)
-  const [error, setError] = useState<string | null>(null)
-  const [sharing, setSharing] = useState(false)
-  const [pulse, setPulse] = useState(0)
+  const [showStudio, setShowStudio] = useState(false)
   const lines = evidenceLines(call)
-
-  useEffect(() => {
-    if (pulse === 0) return
-    scale.value = withSequence(withTiming(0.97, { duration: 90 }), withSpring(1, { damping: 16, stiffness: 220 }))
-  }, [pulse, scale])
-
-  const lift = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }))
-
-  async function share() {
-    if (!card.current || sharing || !lines) return
-    setSharing(true)
-    setError(null)
-    setPulse((value) => value + 1)
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 280))
-      const uri = await captureRef(card.current as never, { format: 'png', quality: 1, result: 'tmpfile' })
-      if (!(await Sharing.isAvailableAsync())) {
-        setError('Sharing is not available on this device.')
-        return
-      }
-      await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: 'Share proof' })
-    } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : 'The card could not be shared.')
-    } finally {
-      setSharing(false)
-    }
-  }
-
   if (!call.result || !lines) return null
 
   return (
     <View style={styles.block}>
-      <Animated.View style={lift}>
-        <View ref={card as never} collapsable={false} style={styles.card}>
-          <Text style={styles.kicker}>MacroStrategy</Text>
-          {call.result ? <VerdictStamp result={call.result} /> : null}
-          <Text style={styles.asset}>{lines[0]}</Text>
-          <Line label="Stance" value={lines[1]} />
-          <Line label="Result" value={lines[2]} />
-          <Line label="Sealed CoinGecko price" value={shownPrice(call.price)} />
-          <Line
-            label={call.resolveProxy ? 'Tokenized Solana price (proxy)' : 'CoinGecko price at expiry'}
-            value={shownPrice(call.resolvePrice)}
-          />
-          <Line label="Taken" value={whenText(call.at)} />
-          <Line label="Devnet memo" value={ellipsify(call.tx, 6)} />
-          <Text selectable style={styles.link}>
-            {explorerTx(call.tx)}
-          </Text>
-          <Text style={styles.brand}>{lines[5]}</Text>
-          <Text style={styles.disclaimer}>{lines[6]}</Text>
+      <View style={styles.card}>
+        <SheenSweep />
+        <View style={styles.top}>
+          <View>
+            <Text style={styles.kicker}>MACROSTRATEGY · VERIFIED THESIS</Text>
+            <Text style={styles.asset}>
+              ${call.asset.toUpperCase()} · {sideLabel(call.side)}
+            </Text>
+          </View>
+          <VerdictStamp result={call.result} />
         </View>
-      </Animated.View>
-      <Text style={styles.note}>
-        {sideLabel(call.side)} thesis. Paper. No funds are in play.
-        {call.resolveProxy ? ' The expiry print is the tokenized Solana price, not the official quote.' : ''}
-      </Text>
+
+        <View style={styles.grid}>
+          <Line label="SEALED" value={shownPrice(call.price)} />
+          <Line label={call.resolveProxy ? 'SOLANA PROXY' : 'EXPIRY'} value={shownPrice(call.resolvePrice)} />
+          <Line label="OUTCOME" value={resultLabel(call.result).toUpperCase()} />
+        </View>
+
+        <Pressable onPress={() => void Linking.openURL(explorerTx(call.tx))} style={styles.memoRow}>
+          <Text style={styles.memoText}>Memo {ellipsify(call.tx, 5)} ↗</Text>
+          <Text style={styles.whenText}>{whenText(call.at)}</Text>
+        </Pressable>
+
+        <Text style={styles.brand}>
+          {lines[5]} · {lines[6]}
+        </Text>
+      </View>
+
       <Pressable
         accessibilityRole="button"
-        disabled={sharing}
-        onPress={() => void share()}
-        style={({ pressed }) => [styles.button, { backgroundColor: pressed ? colors.crimson : colors.primary }]}
+        onPress={() => setShowStudio(true)}
+        style={({ pressed }) => [styles.button, pressed ? styles.pressed : null]}
       >
-        <Text style={styles.buttonLabel}>{sharing ? 'Preparing the card…' : 'Share proof'}</Text>
+        <MaterialIcons color="#FFFFFF" name="ios-share" size={18} />
+        <Text style={styles.buttonLabel}>Share Proof</Text>
       </Pressable>
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+
+      <ShareReceiptModal call={call} onClose={() => setShowStudio(false)} visible={showStudio} />
     </View>
   )
 }
 
-const styles = {
-  block: { gap: space.md - 2 },
-  card: { ...surfaces.card, gap: space.sm, padding: space.lg },
-  kicker: { ...typeScale.labelSm, color: colors.primary, textTransform: 'uppercase' as const },
-  asset: { ...typeScale.titleLg, color: colors.onSurface, fontFamily: fonts.monoBold },
-  row: { flexDirection: 'row' as const, gap: space.md, justifyContent: 'space-between' as const },
-  label: { ...typeScale.bodySm, color: colors.onSurfaceVariant, flex: 1 },
-  value: { ...typeScale.monoMd, color: colors.onSurface, textAlign: 'right' as const },
-  link: { ...typeScale.monoSm, color: colors.onSurfaceVariant },
-  brand: { ...typeScale.labelSm, color: colors.onSurfaceVariant, marginTop: space.xs },
-  disclaimer: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
-  note: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
-  button: surfaces.primaryButton,
-  buttonLabel: { ...typeScale.labelLg, color: colors.onPrimary },
-  error: { ...typeScale.bodySm, color: colors.warning },
-}
+const styles = StyleSheet.create({
+  asset: { color: colors.onSurface, fontFamily: fonts.display, fontSize: 19, marginTop: 2 },
+  block: { gap: 10 },
+  brand: { color: colors.onSurfaceVariant, fontFamily: fonts.mono, fontSize: 10 },
+  button: {
+    alignItems: 'center',
+    backgroundColor: colors.primary,
+    borderRadius: radii.full,
+    boxShadow: '0 6px 16px rgba(147, 0, 25, 0.22)',
+    flexDirection: 'row',
+    gap: 8,
+    justifyContent: 'center',
+    paddingVertical: 12,
+  },
+  buttonLabel: { color: '#FFFFFF', fontFamily: fonts.labelBold, fontSize: 14 },
+  card: {
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    borderColor: 'rgba(184, 29, 43, 0.35)',
+    borderCurve: 'continuous',
+    borderRadius: radii.lg,
+    borderWidth: 2,
+    boxShadow: '0 14px 40px rgba(147, 0, 25, 0.12)',
+    gap: 12,
+    overflow: 'hidden',
+    padding: 16,
+  },
+  grid: {
+    backgroundColor: colors.surfaceContainerLow,
+    borderRadius: radii.base,
+    flexDirection: 'row',
+    gap: 8,
+    padding: 11,
+  },
+  gridCol: { flex: 1, gap: 2 },
+  gridLabel: { color: colors.onSurfaceVariant, fontFamily: fonts.mono, fontSize: 9.5 },
+  gridValue: { color: colors.onSurface, fontFamily: fonts.monoBold, fontSize: 12.5, fontVariant: ['tabular-nums'] },
+  kicker: { color: colors.primary, fontFamily: fonts.monoBold, fontSize: 10, letterSpacing: 1 },
+  memoRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  memoText: { color: colors.primary, fontFamily: fonts.monoBold, fontSize: 11 },
+  pressed: { opacity: 0.9, transform: [{ scale: 0.97 }] },
+  top: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
+  whenText: { color: colors.onSurfaceVariant, fontFamily: fonts.mono, fontSize: 10.5 },
+})
