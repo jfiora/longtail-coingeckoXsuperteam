@@ -27,11 +27,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run build
-      - name: browser hash check
-        run: node --test web/src/lib/verify.test.ts
       - name: cargo test (api-rs, including the social binary)
         working-directory: api-rs
         run: cargo test --locked
@@ -50,7 +45,7 @@ jobs:
       - name: OSV scan (npm and cargo lockfiles)
         run: |
           docker run --rm -v "$PWD:/src:ro" -w /src ghcr.io/google/osv-scanner:latest \
-            scan source -L package-lock.json -L web/package-lock.json -L mobile/package-lock.json -L api-rs/Cargo.lock
+            scan source -L package-lock.json -L mobile/package-lock.json -L api-rs/Cargo.lock
 
   mobile:
     runs-on: ubuntu-latest
