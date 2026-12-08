@@ -45,6 +45,7 @@ pub struct TapeContext {
     pub reserve_usd: Option<f64>,
     pub gap_pct: Option<f64>,
     pub off_hours: bool,
+    pub parity_span: Option<f64>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -113,6 +114,7 @@ pub struct PoolCard {
     pub address: String,
     pub label: String,
     pub side: Option<&'static str>,
+    pub lean: &'static str,
     pub score: u32,
     pub factors: Factors,
     pub line: String,
@@ -121,7 +123,10 @@ pub struct PoolCard {
     pub ohlcv: String,
     pub entry: Option<f64>,
     pub level: Option<f64>,
+    pub atr: Option<f64>,
     pub candle_time: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -130,12 +135,14 @@ pub struct PoolCard {
 #[serde(rename_all = "camelCase")]
 pub struct TapeReading {
     pub side: Option<&'static str>,
+    pub lean: &'static str,
     pub score: u32,
     pub factors: Factors,
     pub line: String,
     pub risk: String,
     pub entry: Option<f64>,
     pub level: Option<f64>,
+    pub atr: Option<f64>,
     pub candle_time: Option<i64>,
     pub long_score: u32,
     pub short_score: u32,
@@ -153,12 +160,14 @@ impl TapeReading {
         label: String,
         previous: String,
         ohlcv: String,
+        source: Option<&'static str>,
         note: Option<String>,
     ) -> PoolCard {
         PoolCard {
             address,
             label,
             side: self.side,
+            lean: self.lean,
             score: self.score,
             factors: self.factors,
             line: self.line,
@@ -167,7 +176,9 @@ impl TapeReading {
             ohlcv,
             entry: self.entry,
             level: self.level,
+            atr: self.atr,
             candle_time: self.candle_time,
+            source,
             note,
         }
     }
@@ -458,15 +469,16 @@ fn score_manipulation(candles: &[Candle], ctx: TapeContext) -> (u32, u32, Option
         }
     }
 
-    // RWA NYSE gap premium (reversion or confirmation when |gap| >= 1%).
+    // RWA NYSE gap premium (reversion or confirmation when |gap| >= 1%, amplified off-hours).
     if let Some(gap) = ctx.gap_pct.filter(|g| g.is_finite() && g.abs() >= 1.0) {
-        if gap <= -1.0 && long_pts > 0.0 {
-            long_pts += 3.0;
+        let rev_boost = if ctx.off_hours && gap.abs() >= 2.5 { 5.0 } else { 3.0 };
+        if gap <= -1.0 && (long_pts > 0.0 || ctx.off_hours) {
+            long_pts += rev_boost;
         } else if gap >= 1.0 && long_pts >= 15.0 {
             long_pts += 2.0;
         }
-        if gap >= 1.0 && short_pts > 0.0 {
-            short_pts += 3.0;
+        if gap >= 1.0 && (short_pts > 0.0 || ctx.off_hours) {
+            short_pts += rev_boost;
         } else if gap <= -1.0 && short_pts >= 15.0 {
             short_pts += 2.0;
         }
@@ -600,13 +612,14 @@ fn score_zone(candles: &[Candle], ctx: TapeContext) -> (u32, u32, f64, f64, f64)
     if ctx.off_hours
         && let Some(gap) = ctx.gap_pct.filter(|g| g.is_finite())
     {
+        let boost = if gap.abs() >= 2.5 { 4.0 } else { 3.0 };
         if gap <= -1.0 {
-            long_z += 3.0;
+            long_z += boost;
         } else if gap >= 1.5 {
             long_z -= 3.0;
         }
         if gap >= 1.0 {
-            short_z += 3.0;
+            short_z += boost;
         } else if gap <= -1.5 {
             short_z -= 3.0;
         }
@@ -673,6 +686,19 @@ fn build_shadow(candles: &[Candle]) -> Shadow {
     }
 }
 
+fn compute_lean(side: Option<&'static str>, long_score: u32, short_score: u32) -> &'static str {
+    if let Some(s) = side {
+        return s;
+    }
+    if long_score > short_score.saturating_add(2) {
+        "long"
+    } else if short_score > long_score.saturating_add(2) {
+        "short"
+    } else {
+        "neutral"
+    }
+}
+
 pub fn score_tape(candles: &[Candle], ctx: TapeContext) -> TapeReading {
     let n = candles.len();
     let last = candles.last().copied();
@@ -680,12 +706,14 @@ pub fn score_tape(candles: &[Candle], ctx: TapeContext) -> TapeReading {
         let reason = closed_candle_note(n);
         return TapeReading {
             side: None,
+            lean: "neutral",
             score: 0,
             factors: Factors::default(),
             line: reason.clone(),
             risk: reason,
             entry: None,
             level: None,
+            atr: None,
             candle_time: last.map(|c| c.t),
             long_score: 0,
             short_score: 0,
@@ -731,7 +759,9 @@ pub fn score_tape(candles: &[Candle], ctx: TapeContext) -> TapeReading {
     };
 
     let thin_pool = ctx.reserve_usd.is_some_and(|r| !r.is_finite() || r < MIN_POOL_RESERVE_USD);
-    let (side, entry, level, guardrail, risk, line) = if thin_pool {
+    let wide_parity = ctx.off_hours && ctx.parity_span.is_some_and(|p| p.is_finite() && p >= 2.5);
+    let moderate_parity = ctx.off_hours && ctx.parity_span.is_some_and(|p| p.is_finite() && p >= 0.75);
+    let (side, entry, level, guardrail, mut risk, line) = if thin_pool {
         (
             None,
             None,
@@ -739,6 +769,17 @@ pub fn score_tape(candles: &[Candle], ctx: TapeContext) -> TapeReading {
             Some("thin_liquidity"),
             "Thin pool liquidity (<$10k USD).".to_string(),
             format!("Wait ({best_score}/100): thin pool liquidity (<$10k USD)."),
+        )
+    } else if wide_parity {
+        let span = ctx.parity_span.unwrap_or(0.0);
+        let reason = format!("Off-hours issuer divergence ({span:.2}% spread across issuers).");
+        (
+            None,
+            None,
+            None,
+            Some("issuer_divergence"),
+            reason.clone(),
+            format!("Wait ({best_score}/100): {reason}"),
         )
     } else if best_score >= 60 && margin >= 12 {
         let entry_val = last_c;
@@ -787,6 +828,19 @@ pub fn score_tape(candles: &[Candle], ctx: TapeContext) -> TapeReading {
         )
     };
 
+    if ctx.off_hours && !thin_pool {
+        if let Some(gap) = ctx.gap_pct.filter(|g| g.is_finite() && g.abs() >= 1.0) {
+            risk.push_str(&format!(" Off-hours NYSE gap {gap:+.2}%."));
+        }
+        if moderate_parity && !wide_parity
+            && let Some(span) = ctx.parity_span.filter(|p| p.is_finite())
+        {
+            risk.push_str(&format!(" Issuer spread {span:.2}%."));
+        }
+    }
+
+    let lean = compute_lean(side, long_score, short_score);
+
     let mut marks = Vec::new();
     if let Some((idx, s, price)) = sweep_mark {
         marks.push(Mark { t: candles[idx].t, kind: "spring", side: s.as_str(), price, score: None });
@@ -810,12 +864,14 @@ pub fn score_tape(candles: &[Candle], ctx: TapeContext) -> TapeReading {
 
     TapeReading {
         side,
+        lean,
         score: best_score,
         factors: best_factors,
         line,
         risk,
         entry,
         level,
+        atr: atr_now.is_finite().then_some(atr_now),
         candle_time: Some(last_t),
         long_score,
         short_score,
@@ -969,7 +1025,7 @@ mod tests {
     fn fewer_than_twenty_closed_candles_always_returns_wait_with_zero_score() {
         for count in [0, 1, 10, 19] {
             let candles: Vec<Candle> = (0..count).map(|i| bar(i, 100.0, 102.0, 98.0, 101.0, 1000.0)).collect();
-            let reading = score_tape(&candles, TapeContext { reserve_usd: Some(500_000.0), gap_pct: None, off_hours: false });
+            let reading = score_tape(&candles, TapeContext { reserve_usd: Some(500_000.0), gap_pct: None, off_hours: false, parity_span: None });
             assert_eq!(reading.side, None, "count={count}");
             assert_eq!(reading.score, 0, "count={count}");
             assert_eq!(reading.factors, Factors::default(), "count={count}");
@@ -1003,11 +1059,11 @@ mod tests {
     #[test]
     fn thin_pool_liquidity_forces_wait_guardrail_even_on_strong_pattern() {
         let candles = bullish_uptrend_fvg_sweep_candles();
-        let healthy = score_tape(&candles, TapeContext { reserve_usd: Some(250_000.0), gap_pct: None, off_hours: false });
+        let healthy = score_tape(&candles, TapeContext { reserve_usd: Some(250_000.0), gap_pct: None, off_hours: false, parity_span: None });
         assert!(healthy.score >= 70, "expected strong pattern >= 70, got {}", healthy.score);
         assert_eq!(healthy.side, Some("long"));
 
-        let thin = score_tape(&candles, TapeContext { reserve_usd: Some(5_000.0), gap_pct: None, off_hours: false });
+        let thin = score_tape(&candles, TapeContext { reserve_usd: Some(5_000.0), gap_pct: None, off_hours: false, parity_span: None });
         assert_eq!(thin.side, None);
         assert_eq!(thin.guardrail, Some("thin_liquidity"));
         assert_eq!(thin.risk, "Thin pool liquidity (<$10k USD).");
@@ -1018,7 +1074,7 @@ mod tests {
     #[test]
     fn deterministic_bullish_uptrend_pullback_fvg_sweep_scores_long_above_seventy() {
         let candles = bullish_uptrend_fvg_sweep_candles();
-        let reading = score_tape(&candles, TapeContext { reserve_usd: Some(300_000.0), gap_pct: Some(-1.5), off_hours: true });
+        let reading = score_tape(&candles, TapeContext { reserve_usd: Some(300_000.0), gap_pct: Some(-1.5), off_hours: true, parity_span: None });
         assert_eq!(reading.side, Some("long"), "reading={reading:?}");
         assert!(reading.score >= 70, "expected >= 70, got {}", reading.score);
         assert!(reading.margin >= 12);
@@ -1048,7 +1104,7 @@ mod tests {
                 v: c.v,
             })
             .collect();
-        let reading = score_tape(&bear, TapeContext { reserve_usd: Some(300_000.0), gap_pct: Some(1.5), off_hours: true });
+        let reading = score_tape(&bear, TapeContext { reserve_usd: Some(300_000.0), gap_pct: Some(1.5), off_hours: true, parity_span: None });
         assert_eq!(reading.side, Some("short"), "reading={reading:?}");
         assert!(reading.score >= 70, "expected >= 70, got {}", reading.score);
         assert!(reading.margin >= 12);
@@ -1068,11 +1124,35 @@ mod tests {
             let c = 100.0 + dir * 0.5;
             candles.push(bar(i, o, 102.0, 98.0, c, 1_000.0));
         }
-        let reading = score_tape(&candles, TapeContext { reserve_usd: Some(250_000.0), gap_pct: None, off_hours: false });
+        let reading = score_tape(&candles, TapeContext { reserve_usd: Some(250_000.0), gap_pct: None, off_hours: false, parity_span: None });
         assert_eq!(reading.side, None);
         assert!(reading.margin < 12 || reading.score < 60, "reading={reading:?}");
+        assert!(reading.score > 0);
+        assert!(reading.atr.is_some_and(|a| a > 0.0));
         assert_eq!(reading.entry, None);
         assert_eq!(reading.level, None);
+    }
+
+    #[test]
+    fn off_hours_gap_and_issuer_parity_surface_alerts_and_guardrail() {
+        let candles = bullish_uptrend_fvg_sweep_candles();
+        let moderate = score_tape(
+            &candles,
+            TapeContext { reserve_usd: Some(300_000.0), gap_pct: Some(-1.8), off_hours: true, parity_span: Some(0.9) },
+        );
+        assert_eq!(moderate.side, Some("long"));
+        assert!(moderate.risk.contains("Off-hours NYSE gap -1.80%"), "risk={}", moderate.risk);
+        assert!(moderate.risk.contains("Issuer spread 0.90%"), "risk={}", moderate.risk);
+
+        let divergent = score_tape(
+            &candles,
+            TapeContext { reserve_usd: Some(300_000.0), gap_pct: Some(-1.8), off_hours: true, parity_span: Some(2.8) },
+        );
+        assert_eq!(divergent.side, None);
+        assert_eq!(divergent.guardrail, Some("issuer_divergence"));
+        assert!(divergent.score >= 60);
+        assert_eq!(divergent.lean, "long");
+        assert!(divergent.atr.is_some());
     }
 
     #[test]

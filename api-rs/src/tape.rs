@@ -1,6 +1,7 @@
-//! `GET /tape?tf=1d|1w|1M&pool=|coin=&label=`: closed daily candles of a Solana pool from CoinGecko
-//! onchain OHLCV (with automatic CoinGecko global spot OHLC fallback for coins without a qualifying
-//! Solana pool), rolled into weeks or months and scored via `analytics::score_tape`.
+//! `GET /tape?tf=15m|1h|4h|1d|1w|1M&pool=|coin=|rwa=&label=`: closed candles of a Solana pool
+//! from CoinGecko onchain OHLCV (with automatic CoinGecko global spot OHLC fallback for coins
+//! without a qualifying Solana pool, and optional RWA tokenized chart fallback), scored via
+//! `analytics::score_tape`.
 use std::{
     collections::BTreeMap,
     sync::Mutex,
@@ -14,10 +15,13 @@ use serde_json::Value;
 use crate::{
     analytics::{self, Factors, Paint, TapeContext, TapeReading, closed_candle_note},
     cg::Cg,
+    desk::pairs,
     sessiondesk::{ApiError, encode_uri_component},
 };
 
 const DAY: i64 = 86_400;
+const HOUR: i64 = 3_600;
+const MIN15: i64 = 15 * 60;
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq)]
 pub struct Candle {
@@ -31,6 +35,9 @@ pub struct Candle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Timeframe {
+    Min15,
+    Hour1,
+    Hour4,
     Day,
     Week,
     Month,
@@ -39,24 +46,45 @@ pub enum Timeframe {
 impl Timeframe {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
+            "15m" => Some(Self::Min15),
+            "1h" => Some(Self::Hour1),
+            "4h" => Some(Self::Hour4),
             "1d" => Some(Self::Day),
             "1w" => Some(Self::Week),
             "1M" => Some(Self::Month),
             _ => None,
         }
     }
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
+            Self::Min15 => "15m",
+            Self::Hour1 => "1h",
+            Self::Hour4 => "4h",
             Self::Day => "1d",
             Self::Week => "1w",
             Self::Month => "1M",
         }
     }
-    fn step(self) -> i64 {
+    pub fn step(self) -> i64 {
         match self {
+            Self::Min15 => MIN15,
+            Self::Hour1 => HOUR,
+            Self::Hour4 => 4 * HOUR,
             Self::Day => DAY,
             Self::Week => 7 * DAY,
             Self::Month => 30 * DAY,
+        }
+    }
+    pub fn is_intraday(self) -> bool {
+        matches!(self, Self::Min15 | Self::Hour1 | Self::Hour4)
+    }
+    fn onchain_path(self, pool: &str) -> String {
+        match self {
+            Self::Min15 => format!("/onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=15&limit=240&currency=usd&token=base"),
+            Self::Hour1 => format!("/onchain/networks/solana/pools/{pool}/ohlcv/hour?aggregate=1&limit=240&currency=usd&token=base"),
+            Self::Hour4 => format!("/onchain/networks/solana/pools/{pool}/ohlcv/hour?aggregate=4&limit=240&currency=usd&token=base"),
+            Self::Day => format!("/onchain/networks/solana/pools/{pool}/ohlcv/day?aggregate=1&limit=240&currency=usd&token=base"),
+            Self::Week | Self::Month => format!("/onchain/networks/solana/pools/{pool}/ohlcv/day?aggregate=1&limit=1000&currency=usd&token=base"),
         }
     }
 }
@@ -170,20 +198,21 @@ struct CoinPool {
     address: String,
     label: String,
     reserve_usd: f64,
-    daily_240: Option<Vec<Candle>>,
+    prefetched: Option<Vec<Candle>>,
 }
 
-async fn pool_for_coin(cg: &Cg, coin_id: &str) -> Result<Option<CoinPool>, ApiError> {
+async fn pool_for_coin(cg: &Cg, coin_id: &str, tf: Timeframe) -> Result<Option<CoinPool>, ApiError> {
+    let cache_key = format!("{coin_id}:{}", if tf.is_intraday() { "intra" } else { "day" });
     if !cg.is_replay() {
         let cache = POOLS.lock().unwrap();
-        if let Some((_, at, address, label, reserve_usd)) = cache.iter().find(|(id, ..)| id == coin_id)
+        if let Some((_, at, address, label, reserve_usd)) = cache.iter().find(|(id, ..)| id == &cache_key)
             && at.elapsed() < Duration::from_secs(5 * 60)
         {
             return Ok(Some(CoinPool {
                 address: address.clone(),
                 label: label.clone(),
                 reserve_usd: *reserve_usd,
-                daily_240: None,
+                prefetched: None,
             }));
         }
     }
@@ -221,21 +250,28 @@ async fn pool_for_coin(cg: &Cg, coin_id: &str) -> Result<Option<CoinPool>, ApiEr
         .collect();
     ranked.sort_by(|a, b| b.2.total_cmp(&a.2));
     ranked.truncate(4);
+    let probe_step = if tf.is_intraday() { tf.step() } else { DAY };
+    let probe_ttl = if tf.is_intraday() { Duration::from_secs(30) } else { Duration::from_secs(60) };
     for (address, label, reserve_usd) in ranked {
-        let path = format!("/onchain/networks/solana/pools/{address}/ohlcv/day?aggregate=1&limit=240&currency=usd&token=base");
-        let daily = match cg.get(&path, Duration::from_secs(60)).await {
-            Ok(payload) => read_ohlcv_list(&payload).map(|l| closed_candles(l, cg.now_ms(), DAY)).unwrap_or_default(),
+        let path = if tf.is_intraday() {
+            tf.onchain_path(&address)
+        } else {
+            Timeframe::Day.onchain_path(&address)
+        };
+        let candles = match cg.get(&path, probe_ttl).await {
+            Ok(payload) => read_ohlcv_list(&payload).map(|l| closed_candles(l, cg.now_ms(), probe_step)).unwrap_or_default(),
             Err(_) => Vec::new(),
         };
-        if daily.len() < analytics::MIN_CLOSED_CANDLES {
+        if candles.len() < analytics::MIN_CLOSED_CANDLES {
             continue;
         }
         if !cg.is_replay() {
             let mut cache = POOLS.lock().unwrap();
-            cache.retain(|(id, ..)| id != coin_id);
-            cache.push((coin_id.to_string(), Instant::now(), address.clone(), label.clone(), reserve_usd));
+            cache.retain(|(id, ..)| id != &cache_key);
+            cache.push((cache_key, Instant::now(), address.clone(), label.clone(), reserve_usd));
         }
-        return Ok(Some(CoinPool { address, label, reserve_usd, daily_240: Some(daily) }));
+        let prefetched = (tf == Timeframe::Day || tf.is_intraday()).then_some(candles);
+        return Ok(Some(CoinPool { address, label, reserve_usd, prefetched }));
     }
     Ok(None)
 }
@@ -314,12 +350,14 @@ pub fn read_spot_ohlc(ohlc_body: &Value, chart_body: Option<&Value>) -> Result<V
 #[serde(rename_all = "camelCase")]
 pub struct Reading {
     pub side: Option<&'static str>,
+    pub lean: &'static str,
     pub score: u32,
     pub factors: Factors,
     pub line: String,
     pub risk: String,
     pub entry: Option<f64>,
     pub level: Option<f64>,
+    pub atr: Option<f64>,
     pub candle_time: Option<i64>,
 }
 
@@ -327,12 +365,14 @@ impl From<&TapeReading> for Reading {
     fn from(r: &TapeReading) -> Self {
         Self {
             side: r.side,
+            lean: r.lean,
             score: r.score,
             factors: r.factors,
             line: r.line.clone(),
             risk: r.risk.clone(),
             entry: r.entry,
             level: r.level,
+            atr: r.atr,
             candle_time: r.candle_time,
         }
     }
@@ -358,12 +398,17 @@ fn finish_tape(
     tf: Timeframe,
     candles: Vec<Candle>,
     reserve_usd: Option<f64>,
+    custom_note: Option<String>,
 ) -> TapeBody {
-    let reading_full = analytics::score_tape(&candles, TapeContext { reserve_usd, gap_pct: None, off_hours: false });
+    let reading_full = analytics::score_tape(&candles, TapeContext { reserve_usd, gap_pct: None, off_hours: false, parity_span: None });
     let note = if candles.len() < analytics::MIN_CLOSED_CANDLES {
         closed_candle_note(candles.len())
+    } else if let Some(n) = custom_note {
+        n
     } else if source == "coingecko-onchain" {
         "Solana DEX pool (on-chain)".to_string()
+    } else if source == "coingecko-rwa-proxy" {
+        "CoinGecko RWA tokenized market_chart (proxy, not a Solana DEX pool)".to_string()
     } else {
         "CoinGecko global spot OHLC (proxy, not a Solana pool)".to_string()
     };
@@ -381,8 +426,111 @@ fn finish_tape(
     }
 }
 
+/// Build OHLCV candles from CoinGecko `market_chart` (`tokenized_prices` or `prices`) bucketed to `step_sec`.
+pub fn candles_from_market_chart(chart: &Value, step_sec: i64, now_ms: i64) -> Vec<Candle> {
+    let price_pairs = pairs(chart.get("tokenized_prices").or_else(|| chart.get("prices")));
+    if price_pairs.is_empty() || step_sec <= 0 {
+        return Vec::new();
+    }
+    let vol_pairs = pairs(chart.get("tokenized_total_volumes").or_else(|| chart.get("total_volumes")));
+    let mut vol_buckets: BTreeMap<i64, f64> = BTreeMap::new();
+    for (ts_ms, vol) in vol_pairs {
+        if !ts_ms.is_finite() || !vol.is_finite() || vol < 0.0 {
+            continue;
+        }
+        let ts_sec = (ts_ms / 1000.0).floor() as i64;
+        let key = ts_sec - ts_sec.rem_euclid(step_sec);
+        vol_buckets.insert(key, vol);
+    }
+
+    let mut sorted_prices: Vec<(i64, f64)> = price_pairs
+        .into_iter()
+        .filter(|(ts, p)| ts.is_finite() && p.is_finite() && *p > 0.0)
+        .map(|(ts_ms, p)| ((ts_ms / 1000.0).floor() as i64, p))
+        .collect();
+    sorted_prices.sort_by_key(|(t, _)| *t);
+
+    let mut groups: BTreeMap<i64, Candle> = BTreeMap::new();
+    for (ts_sec, price) in sorted_prices {
+        let key = ts_sec - ts_sec.rem_euclid(step_sec);
+        let vol = vol_buckets.get(&key).copied().unwrap_or(0.0);
+        match groups.get_mut(&key) {
+            None => {
+                groups.insert(key, Candle { t: key, o: price, h: price, l: price, c: price, v: vol });
+            }
+            Some(prev) => {
+                prev.h = prev.h.max(price);
+                prev.l = prev.l.min(price);
+                prev.c = price;
+                prev.v = vol;
+            }
+        }
+    }
+    closed_candles(groups.into_values().collect(), now_ms, step_sec)
+}
+
+fn attach_intraday_volumes(candles: &mut [Candle], chart_body: Option<&Value>, step_sec: i64) {
+    let Some(vols) = chart_body.and_then(|c| c.get("total_volumes")).and_then(Value::as_array) else {
+        return;
+    };
+    let mut pts: BTreeMap<i64, f64> = BTreeMap::new();
+    for pair in vols {
+        let Some(arr) = pair.as_array().filter(|a| a.len() >= 2) else { continue };
+        let (Some(ts_raw), Some(vol)) = (arr[0].as_f64(), arr[1].as_f64()) else { continue };
+        if !ts_raw.is_finite() || !vol.is_finite() || vol < 0.0 {
+            continue;
+        }
+        let ts_sec = if ts_raw > 10_000_000_000.0 { (ts_raw / 1000.0).floor() as i64 } else { ts_raw as i64 };
+        pts.insert(ts_sec, vol);
+    }
+    if pts.is_empty() {
+        return;
+    }
+    for c in candles.iter_mut() {
+        let lo = c.t - step_sec;
+        let hi = c.t + step_sec;
+        let in_win: Vec<f64> = pts.range(lo..=hi).map(|(_, v)| *v).collect();
+        if !in_win.is_empty() {
+            c.v = in_win.iter().sum::<f64>() / in_win.len() as f64;
+        } else if let Some((_, v)) = pts.range(..=c.t).next_back().or_else(|| pts.range(c.t..).next()) {
+            c.v = *v;
+        }
+    }
+}
+
 async fn load_spot_tape(cg: &Cg, coin: &str, tf: Timeframe, label: &str, now: i64) -> Result<TapeBody, ApiError> {
     let enc = encode_uri_component(coin);
+    let name = if label.is_empty() { coin.to_string() } else { label.to_string() };
+    if tf.is_intraday() {
+        let days = if tf == Timeframe::Hour4 { 7 } else { 1 };
+        let ohlc_path = format!("/coins/{enc}/ohlc?vs_currency=usd&days={days}");
+        let chart_path = format!("/coins/{enc}/market_chart?vs_currency=usd&days={days}");
+        let (ohlc_res, chart_res) = tokio::join!(
+            cg.get(&ohlc_path, Duration::from_secs(60)),
+            cg.get(&chart_path, Duration::from_secs(60)),
+        );
+        let ohlc_body = ohlc_res.map_err(cg_error)?;
+        let chart_body = chart_res.ok();
+        let mut parsed = read_spot_ohlc(&ohlc_body, None).map_err(|m| fail(&m))?;
+        let raw_step = parsed.windows(2).map(|w| (w[1].t - w[0].t).max(MIN15)).min().unwrap_or(tf.step());
+        if tf == Timeframe::Hour1 && raw_step < HOUR {
+            parsed = bucket(&parsed, |t| t - t.rem_euclid(HOUR));
+        }
+        let step_close = if tf == Timeframe::Min15 { raw_step.max(MIN15) } else { tf.step() };
+        attach_intraday_volumes(&mut parsed, chart_body.as_deref(), step_close);
+        let candles = closed_candles(parsed, now, step_close);
+        if candles.is_empty() {
+            return Err(fail("Not enough closed candles."));
+        }
+        let note = match tf {
+            Timeframe::Min15 => "CoinGecko global spot OHLC (days=1 30m proxy, not a Solana pool)".to_string(),
+            Timeframe::Hour1 => "CoinGecko global spot OHLC (days=1 1h proxy, not a Solana pool)".to_string(),
+            Timeframe::Hour4 => "CoinGecko global spot OHLC (days=7 4h proxy, not a Solana pool)".to_string(),
+            _ => "CoinGecko global spot OHLC (proxy, not a Solana pool)".to_string(),
+        };
+        return Ok(finish_tape(String::new(), name, "coingecko-spot", tf, candles, None, Some(note)));
+    }
+
     let ohlc_path = format!("/coins/{enc}/ohlc?vs_currency=usd&days=180");
     let chart_path = format!("/coins/{enc}/market_chart?vs_currency=usd&days=90&interval=daily");
     let (ohlc_res, chart_res) = tokio::join!(
@@ -395,65 +543,117 @@ async fn load_spot_tape(cg: &Cg, coin: &str, tf: Timeframe, label: &str, now: i6
     let candles = match tf {
         Timeframe::Week => closed_weeks(&daily, now),
         Timeframe::Month => closed_months(&daily, now),
-        Timeframe::Day => daily,
+        _ => daily,
     };
     if candles.is_empty() {
         return Err(fail("Not enough closed candles."));
     }
-    let name = if label.is_empty() { coin.to_string() } else { label.to_string() };
-    Ok(finish_tape(String::new(), name, "coingecko-spot", tf, candles, None))
+    Ok(finish_tape(String::new(), name, "coingecko-spot", tf, candles, None, None))
 }
 
-pub async fn load_tape(cg: &Cg, pool: &str, coin: &str, tf: Timeframe, label: &str) -> Result<TapeBody, ApiError> {
+async fn load_rwa_proxy_tape(cg: &Cg, rwa_id: &str, tf: Timeframe, label: &str, now: i64) -> Result<TapeBody, ApiError> {
+    let enc = encode_uri_component(rwa_id);
+    let (days, interval) = match tf {
+        Timeframe::Min15 => ("1", None),
+        Timeframe::Hour1 => ("3", Some("hourly")),
+        Timeframe::Hour4 => ("10", Some("hourly")),
+        Timeframe::Day => ("35", Some("hourly")),
+        Timeframe::Week | Timeframe::Month => ("90", Some("hourly")),
+    };
+    let path = match interval {
+        Some(iv) => format!("/rwas/{enc}/market_chart?days={days}&interval={iv}"),
+        None => format!("/rwas/{enc}/market_chart?days={days}"),
+    };
+    let chart = cg.get(&path, Duration::from_secs(3 * 60)).await.map_err(cg_error)?;
+    let candles = match tf {
+        Timeframe::Week => closed_weeks(&candles_from_market_chart(&chart, DAY, now), now),
+        Timeframe::Month => closed_months(&candles_from_market_chart(&chart, DAY, now), now),
+        _ => candles_from_market_chart(&chart, tf.step(), now),
+    };
+    if candles.is_empty() {
+        return Err(fail("Not enough closed candles."));
+    }
+    let name = if label.is_empty() { rwa_id.to_string() } else { label.to_string() };
+    Ok(finish_tape(
+        String::new(),
+        name,
+        "coingecko-rwa-proxy",
+        tf,
+        candles,
+        None,
+        Some("CoinGecko RWA tokenized market_chart (proxy, not a Solana DEX pool)".to_string()),
+    ))
+}
+
+pub async fn load_tape_with_rwa(cg: &Cg, pool: &str, coin: &str, rwa: &str, tf: Timeframe, label: &str) -> Result<TapeBody, ApiError> {
     let now = cg.now_ms();
     if !coin.is_empty() {
-        match pool_for_coin(cg, coin).await? {
+        match pool_for_coin(cg, coin, tf).await? {
             Some(hit) => {
                 let name = if label.is_empty() { hit.label } else { label.to_string() };
-                let daily = if tf == Timeframe::Day && let Some(cached_daily) = hit.daily_240 {
-                    cached_daily
+                let candles = if let Some(prefetched) = hit.prefetched {
+                    prefetched
                 } else {
-                    let limit = if tf == Timeframe::Day { 240 } else { 1000 };
-                    let path = format!("/onchain/networks/solana/pools/{}/ohlcv/day?aggregate=1&limit={limit}&currency=usd&token=base", hit.address);
-                    let body = cg.get(&path, Duration::from_secs(60)).await.map_err(cg_error)?;
-                    closed_candles(read_ohlcv_list(&body).map_err(|m| fail(&m))?, now, DAY)
-                };
-                let candles = match tf {
-                    Timeframe::Week => closed_weeks(&daily, now),
-                    Timeframe::Month => closed_months(&daily, now),
-                    Timeframe::Day => daily,
+                    let ttl = if tf.is_intraday() { Duration::from_secs(30) } else { Duration::from_secs(60) };
+                    let body = cg.get(&tf.onchain_path(&hit.address), ttl).await.map_err(cg_error)?;
+                    let base_step = if tf.is_intraday() { tf.step() } else { DAY };
+                    let raw = closed_candles(read_ohlcv_list(&body).map_err(|m| fail(&m))?, now, base_step);
+                    match tf {
+                        Timeframe::Week => closed_weeks(&raw, now),
+                        Timeframe::Month => closed_months(&raw, now),
+                        _ => raw,
+                    }
                 };
                 if candles.is_empty() {
                     return Err(fail("Not enough closed candles."));
                 }
-                return Ok(finish_tape(hit.address, name, "coingecko-onchain", tf, candles, Some(hit.reserve_usd)));
+                return Ok(finish_tape(hit.address, name, "coingecko-onchain", tf, candles, Some(hit.reserve_usd), None));
             }
-            None => return load_spot_tape(cg, coin, tf, label, now).await,
+            None => match load_spot_tape(cg, coin, tf, label, now).await {
+                Ok(body) => return Ok(body),
+                Err(_) if !rwa.is_empty() => return load_rwa_proxy_tape(cg, rwa, tf, label, now).await,
+                Err(e) => return Err(e),
+            },
         }
     }
 
-    if !is_base58_address(pool) {
-        return Err(fail("No Solana pool on this name."));
+    if is_base58_address(pool) {
+        let address = pool.to_string();
+        let name = if label.is_empty() { "pool".to_string() } else { label.to_string() };
+        let path = tf.onchain_path(&address);
+        let ttl = if tf.is_intraday() { Duration::from_secs(30) } else { Duration::from_secs(60) };
+        let (body_res, reserve_usd) = tokio::join!(
+            cg.get(&path, ttl),
+            fetch_pool_reserve(cg, &address),
+        );
+        let body = body_res.map_err(cg_error)?;
+        let base_step = if tf.is_intraday() { tf.step() } else { DAY };
+        let raw = closed_candles(read_ohlcv_list(&body).map_err(|m| fail(&m))?, now, base_step);
+        let candles = match tf {
+            Timeframe::Week => closed_weeks(&raw, now),
+            Timeframe::Month => closed_months(&raw, now),
+            _ => raw,
+        };
+        if candles.len() < analytics::MIN_CLOSED_CANDLES && !rwa.is_empty() {
+            if let Ok(proxy) = load_rwa_proxy_tape(cg, rwa, tf, &name, now).await {
+                return Ok(proxy);
+            }
+        }
+        if candles.is_empty() {
+            return Err(fail("Not enough closed candles."));
+        }
+        return Ok(finish_tape(address, name, "coingecko-onchain", tf, candles, reserve_usd, None));
     }
-    let address = pool.to_string();
-    let name = if label.is_empty() { "pool".to_string() } else { label.to_string() };
-    let limit = if tf == Timeframe::Day { 240 } else { 1000 };
-    let path = format!("/onchain/networks/solana/pools/{address}/ohlcv/day?aggregate=1&limit={limit}&currency=usd&token=base");
-    let (body_res, reserve_usd) = tokio::join!(
-        cg.get(&path, Duration::from_secs(60)),
-        fetch_pool_reserve(cg, &address),
-    );
-    let body = body_res.map_err(cg_error)?;
-    let daily = closed_candles(read_ohlcv_list(&body).map_err(|m| fail(&m))?, now, DAY);
-    let candles = match tf {
-        Timeframe::Week => closed_weeks(&daily, now),
-        Timeframe::Month => closed_months(&daily, now),
-        Timeframe::Day => daily,
-    };
-    if candles.is_empty() {
-        return Err(fail("Not enough closed candles."));
+
+    if !rwa.is_empty() {
+        return load_rwa_proxy_tape(cg, rwa, tf, label, now).await;
     }
-    Ok(finish_tape(address, name, "coingecko-onchain", tf, candles, reserve_usd))
+
+    Err(fail("No Solana pool on this name."))
+}
+
+pub async fn load_tape(cg: &Cg, pool: &str, coin: &str, tf: Timeframe, label: &str) -> Result<TapeBody, ApiError> {
+    load_tape_with_rwa(cg, pool, coin, "", tf, label).await
 }
 
 #[cfg(test)]
@@ -663,5 +863,106 @@ mod phase1_tests {
         assert_eq!(body["candles"].as_array().unwrap().len(), 25);
 
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn intraday_timeframes_15m_1h_4h_work_for_onchain_and_spot_fallback() {
+        let start = 1_790_000_000;
+        let now_ms = (start + 10 * DAY) * 1000;
+        let mint = "So11111111111111111111111111111111111111112";
+        let pool = "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE";
+
+        let make_onchain = |step: i64, count: usize| {
+            let mut rows = Vec::with_capacity(count);
+            for i in 0..count {
+                let t = (now_ms / 1000) - (count as i64 - i as i64 + 1) * step;
+                let base = 100.0 + (i as f64) * 0.2;
+                rows.push(json!([t, base, base + 0.8, base - 0.5, base + 0.1, 2_000.0]));
+            }
+            json!({"data": {"attributes": {"ohlcv_list": rows}}})
+        };
+
+        let mut r = HashMap::new();
+        r.insert(
+            "/coins/solana?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false&sparkline=false".into(),
+            ok(json!({"id": "solana", "platforms": {}})),
+        );
+        r.insert(
+            format!("/onchain/networks/solana/tokens/{mint}/pools?page=1"),
+            ok(json!({"data": [{"attributes": {"address": pool, "name": "SOL / USDC", "reserve_in_usd": "450000"}, "relationships": {"base_token": {"data": {"id": format!("solana_{mint}")}}}}]})),
+        );
+        r.insert(
+            format!("/onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=15&limit=240&currency=usd&token=base"),
+            ok(make_onchain(MIN15, 25)),
+        );
+        r.insert(
+            format!("/onchain/networks/solana/pools/{pool}/ohlcv/hour?aggregate=1&limit=240&currency=usd&token=base"),
+            ok(make_onchain(HOUR, 25)),
+        );
+        r.insert(
+            format!("/onchain/networks/solana/pools/{pool}/ohlcv/hour?aggregate=4&limit=240&currency=usd&token=base"),
+            ok(make_onchain(4 * HOUR, 25)),
+        );
+
+        // Spot fallback fixtures for bitcoin (days=1 -> 30m bars; days=7 -> 4h bars)
+        r.insert(
+            "/coins/bitcoin?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false&sparkline=false".into(),
+            ok(json!({"id": "bitcoin", "platforms": {}})),
+        );
+        let day1_rows: Vec<Value> = (0..48)
+            .map(|i| {
+                let t_ms = ((now_ms / 1000) - (48 - i) * 1800) * 1000;
+                let base = 90_000.0 + (i as f64) * 50.0;
+                json!([t_ms, base, base + 120.0, base - 80.0, base + 30.0])
+            })
+            .collect();
+        let day7_rows: Vec<Value> = (0..42)
+            .map(|i| {
+                let t_ms = ((now_ms / 1000) - (42 - i) * 4 * HOUR) * 1000;
+                let base = 88_000.0 + (i as f64) * 90.0;
+                json!([t_ms, base, base + 200.0, base - 150.0, base + 60.0])
+            })
+            .collect();
+        r.insert("/coins/bitcoin/ohlc?vs_currency=usd&days=1".into(), ok(Value::Array(day1_rows)));
+        r.insert("/coins/bitcoin/ohlc?vs_currency=usd&days=7".into(), ok(Value::Array(day7_rows)));
+        r.insert("/coins/bitcoin/market_chart?vs_currency=usd&days=1".into(), ok(json!({"total_volumes": []})));
+        r.insert("/coins/bitcoin/market_chart?vs_currency=usd&days=7".into(), ok(json!({"total_volumes": []})));
+
+        let cg = Cg::replay(r, now_ms, ORIGIN);
+        for (tf, step) in [(Timeframe::Min15, 900), (Timeframe::Hour1, 3600), (Timeframe::Hour4, 14_400)] {
+            let sol = load_tape(&cg, "", "solana", tf, "SOL").await.expect("onchain intraday");
+            assert_eq!(sol.source, "coingecko-onchain");
+            assert_eq!(sol.tf, tf.label());
+            assert_eq!(sol.step, step);
+            assert!(sol.candles.len() >= 20);
+            assert!(sol.reading.atr.is_some());
+
+            let btc = load_tape(&cg, "", "bitcoin", tf, "BTC").await.expect("spot intraday");
+            assert_eq!(btc.source, "coingecko-spot");
+            assert_eq!(btc.tf, tf.label());
+            assert!(btc.candles.len() >= 20);
+            assert!(btc.reading.atr.is_some());
+        }
+    }
+
+    #[test]
+    fn candles_from_market_chart_buckets_hourly_rwa_prices_into_closed_daily_bars() {
+        let base_day = 1_790_035_200; // 2026-09-22T00:00:00Z (aligned to 86400)
+        let now_ms = (base_day + 25 * DAY + 3_600) * 1000;
+        let mut prices = Vec::new();
+        let mut vols = Vec::new();
+        for d in 0..26 {
+            for h in [1, 12, 23] {
+                let ts_ms = (base_day + d * DAY + h * HOUR) as f64 * 1000.0;
+                let p = 100.0 + d as f64 + (h as f64 - 12.0) * 0.1;
+                prices.push(json!([ts_ms, p]));
+                vols.push(json!([ts_ms, 50_000.0 + d as f64 * 100.0]));
+            }
+        }
+        let chart = json!({ "tokenized_prices": prices, "tokenized_total_volumes": vols });
+        let daily = candles_from_market_chart(&chart, DAY, now_ms);
+        assert_eq!(daily.len(), 25, "open day 25 must be dropped");
+        assert!(daily[0].h > daily[0].l);
+        assert!(daily[0].v > 0.0);
     }
 }
