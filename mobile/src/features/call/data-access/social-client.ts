@@ -18,3 +18,16 @@ export function saveCallId(address: string, assetId: string, id: string): void {
 export function forgetCallId(address: string, assetId: string): void {
   storage.remove(key(address, assetId))
 }
+
+export function listSavedCalls(address: string): { assetId: string; id: string }[] {
+  if (!address) return []
+  const prefix = `call:${address}:`
+  return storage
+    .getAllKeys()
+    .filter((k) => k.startsWith(prefix))
+    .flatMap((k) => {
+      const value = storage.getString(k)
+      if (!value || !/^[0-9a-f]{32}$/.test(value)) return []
+      return [{ assetId: k.slice(prefix.length), id: value }]
+    })
+}

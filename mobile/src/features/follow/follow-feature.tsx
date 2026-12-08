@@ -1,15 +1,18 @@
+import MaterialIcons from '@expo/vector-icons/MaterialIcons'
 import { getBase58Decoder } from '@solana/kit'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
+import * as Haptics from 'expo-haptics'
 import * as Notifications from 'expo-notifications'
 import { useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Pressable, StyleSheet, Text, View } from 'react-native'
 
+import { DaylightCard } from '@/features/design/ui/macro-brand-lockup'
 import { formatError } from '@/features/wallet/util/format-error'
 import { AUTH_TTL_SEC, nowMs, randomNonce } from '@/lib/call'
 import { SOCIAL_BASE_URL } from '@/lib/config'
 import { isExpoPushToken, pushPayload, submitPush, type PushOp } from '@/lib/push'
 import { canonical } from '@/lib/verify'
-import { colors, radii, space, surfaces, typeScale } from '@/theme/theme'
+import { brand, colors, fonts, radii } from '@/theme/theme'
 import { DEVICE_FOLLOWS, readFollowed, saveFollowed } from './data-access/follow-store'
 
 Notifications.setNotificationHandler({
@@ -55,6 +58,7 @@ export function FollowFeature({ assetId }: { assetId: string }) {
     const next = !following
     saveFollowed(address, assetId, next)
     setOverride({ scope, on: next })
+    void Haptics.selectionAsync()
     if (!account || !SOCIAL_BASE_URL) return
     setBusy(true)
     setError(null)
@@ -75,35 +79,61 @@ export function FollowFeature({ assetId }: { assetId: string }) {
   }
 
   return (
-    <View style={styles.card}>
-      <Text style={styles.title}>{following ? 'Following' : 'Follow'}</Text>
-      <Text style={styles.body}>
-        Puts this asset on Follows. An alert when it leaves WAIT also needs a connected wallet.
-      </Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={following ? 'Unfollow' : 'Follow'}
-        disabled={busy}
-        onPress={() => void toggle()}
-        style={[
-          styles.button,
-          { backgroundColor: following ? colors.surfaceContainer : colors.primary, opacity: busy ? 0.5 : 1 },
-        ]}
-      >
-        <Text style={[styles.buttonLabel, { color: following ? colors.onSurface : colors.onPrimary }]}>
-          {busy ? 'Saving…' : following ? 'Unfollow' : 'Follow'}
-        </Text>
-      </Pressable>
+    <DaylightCard style={styles.card}>
+      <View style={styles.row}>
+        <View style={styles.textCol}>
+          <Text style={styles.title}>{following ? 'Pinned to Brief' : 'Pin to Brief'}</Text>
+          <Text style={styles.body}>
+            Adds this asset to your Brief swipe deck. Alerts when it leaves WAIT require a connected wallet.
+          </Text>
+        </View>
+        <Pressable
+          accessibilityLabel={following ? 'Unpin from Brief' : 'Pin to Brief'}
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => void toggle()}
+          style={({ pressed }) => [
+            styles.button,
+            following ? styles.buttonOn : styles.buttonOff,
+            busy ? styles.busy : null,
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <MaterialIcons
+            color={following ? '#FFFFFF' : brand.ember}
+            name={following ? 'star' : 'star-border'}
+            size={18}
+          />
+          <Text style={[styles.buttonLabel, { color: following ? '#FFFFFF' : colors.onSurface }]}>
+            {busy ? 'Saving…' : following ? 'Pinned' : 'Pin'}
+          </Text>
+        </Pressable>
+      </View>
       {error ? <Text style={styles.error}>{error}</Text> : null}
-    </View>
+    </DaylightCard>
   )
 }
 
-const styles = {
-  card: { ...surfaces.card, gap: space.md - 2, padding: space.lg },
-  title: { ...typeScale.titleLg, color: colors.onSurface },
-  body: { ...typeScale.bodySm, color: colors.onSurfaceVariant },
-  button: { ...surfaces.primaryButton, borderRadius: radii.full },
-  buttonLabel: typeScale.labelLg,
-  error: { ...typeScale.bodySm, color: colors.warning },
-}
+const styles = StyleSheet.create({
+  body: { color: colors.onSurfaceVariant, fontFamily: fonts.body, fontSize: 12.5, lineHeight: 17, marginTop: 2 },
+  busy: { opacity: 0.5 },
+  button: {
+    alignItems: 'center',
+    borderRadius: radii.full,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  buttonLabel: { fontFamily: fonts.labelBold, fontSize: 13 },
+  buttonOff: { backgroundColor: colors.surfaceContainerLow, borderColor: colors.hairline },
+  buttonOffText: { color: colors.onSurface },
+  buttonOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  card: { gap: 8 },
+  error: { color: colors.warning, fontFamily: fonts.body, fontSize: 12 },
+  pressed: { opacity: 0.9, transform: [{ scale: 0.96 }] },
+  row: { alignItems: 'center', flexDirection: 'row', gap: 12, justifyContent: 'space-between' },
+  textCol: { flex: 1 },
+  title: { color: colors.onSurface, fontFamily: fonts.displaySemi, fontSize: 16 },
+})

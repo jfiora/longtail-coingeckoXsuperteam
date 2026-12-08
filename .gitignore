@@ -33,11 +33,6 @@ data/*
 
 solana-keypair.json
 
-# Local scoring. Never commit.
-api/src/rule.ts
-api/src/rule.test.ts
-api/src/shadow.ts
-
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

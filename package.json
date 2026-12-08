@@ -2,11 +2,11 @@
   "name": "longtail",
   "private": true,
   "scripts": {
-    "postinstall": "npm install --prefix web",
-    "dev": "node scripts/dev.mjs",
-    "typecheck": "npm run typecheck --prefix web",
-    "build": "npm run build --prefix web",
-    "test": "cargo test --locked --manifest-path api-rs/Cargo.toml"
+    "dev": "./run-mobile.sh",
+    "typecheck": "npm run typecheck --prefix mobile",
+    "lint": "npm run lint:check --prefix mobile",
+    "build": "npm run typecheck --prefix mobile && cargo build --locked --manifest-path api-rs/Cargo.toml",
+    "test": "cargo test --locked --manifest-path api-rs/Cargo.toml && npm test --prefix mobile"
   },
   "engines": {
     "node": ">=22",
