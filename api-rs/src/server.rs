@@ -54,6 +54,9 @@ const WEEKEND_KEEP_WARM: Duration = WEEKEND_STALE;
 /// `/screener` is cached 120 s (fresh) and served stale-while-revalidate up to 15 min.
 const SCREENER_FRESH: Duration = Duration::from_secs(120);
 const SCREENER_STALE: Duration = Duration::from_secs(15 * 60);
+/// Keeper (live server only): warms `Universe::All` at boot and refreshes before `SCREENER_STALE` expires.
+const SCREENER_KEEPER_TICK: Duration = Duration::from_secs(30);
+const SCREENER_REFRESH_AFTER: Duration = Duration::from_secs(5 * 60);
 
 struct WeekendEntry {
     built: Instant,
@@ -254,44 +257,96 @@ async fn insights_route(State(state): State<Arc<AppState>>, Query(params): Query
     }
 }
 
+async fn refresh_screener(state: &Arc<AppState>, universe: Universe) {
+    let key = universe.as_str();
+    if !state.screener_refreshing.lock().unwrap().insert(key) {
+        return;
+    }
+    {
+        let _guard = state.screener_build_lock.lock().await;
+        let already_fresh = state
+            .screener_cache
+            .lock()
+            .unwrap()
+            .get(key)
+            .is_some_and(|(at, _)| at.elapsed() < SCREENER_FRESH);
+        if !already_fresh
+            && let Ok(fresh) = screener::build_screener(&state.cg, universe).await
+        {
+            state.screener_cache.lock().unwrap().insert(key, (Instant::now(), fresh));
+        }
+    }
+    state.screener_refreshing.lock().unwrap().remove(key);
+}
+
+fn spawn_screener_keeper(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(SCREENER_KEEPER_TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let due = state
+                .screener_cache
+                .lock()
+                .unwrap()
+                .get("all")
+                .is_none_or(|(built, _)| built.elapsed() >= SCREENER_REFRESH_AFTER);
+            if due {
+                refresh_screener(&state, Universe::All).await;
+            }
+        }
+    })
+}
+
 async fn load_screener_cached(state: &Arc<AppState>, universe: Universe) -> Result<ScreenerResponse, crate::sessiondesk::ApiError> {
     let key = universe.as_str();
     if !state.cg.is_replay() {
-        let cached = {
+        let (all_hit, cached) = {
             let cache = state.screener_cache.lock().unwrap();
-            if universe != Universe::All
-                && let Some((at, all)) = cache.get("all")
-                && at.elapsed() < SCREENER_FRESH
-            {
-                return Ok(screener::filter_response(all, universe));
-            }
-            cache.get(key).map(|(at, body)| (at.elapsed(), body.clone()))
+            let all_hit = if universe != Universe::All {
+                cache.get("all").map(|(at, all)| (at.elapsed(), all.clone()))
+            } else {
+                None
+            };
+            let key_hit = cache.get(key).map(|(at, body)| (at.elapsed(), body.clone()));
+            (all_hit, key_hit)
         };
+        if let Some((age, all)) = all_hit {
+            if age < SCREENER_FRESH {
+                return Ok(screener::filter_response(&all, universe));
+            }
+            if age < SCREENER_STALE {
+                let st = state.clone();
+                tokio::spawn(async move { refresh_screener(&st, Universe::All).await });
+                return Ok(screener::filter_response(&all, universe));
+            }
+        }
         if let Some((age, body)) = cached {
             if age < SCREENER_FRESH {
                 return Ok(body);
             }
             if age < SCREENER_STALE {
-                if state.screener_refreshing.lock().unwrap().insert(key) {
-                    let st = state.clone();
-                    tokio::spawn(async move {
-                        if let Ok(fresh) = screener::build_screener(&st.cg, universe).await {
-                            st.screener_cache.lock().unwrap().insert(key, (Instant::now(), fresh));
-                        }
-                        st.screener_refreshing.lock().unwrap().remove(key);
-                    });
-                }
+                let st = state.clone();
+                tokio::spawn(async move { refresh_screener(&st, universe).await });
                 return Ok(body);
             }
         }
     }
 
     let _guard = state.screener_build_lock.lock().await;
-    if !state.cg.is_replay()
-        && let Some((at, body)) = state.screener_cache.lock().unwrap().get(key)
-        && at.elapsed() < SCREENER_FRESH
-    {
-        return Ok(body.clone());
+    if !state.cg.is_replay() {
+        let cache = state.screener_cache.lock().unwrap();
+        if universe != Universe::All
+            && let Some((at, all)) = cache.get("all")
+            && at.elapsed() < SCREENER_FRESH
+        {
+            return Ok(screener::filter_response(all, universe));
+        }
+        if let Some((at, body)) = cache.get(key)
+            && at.elapsed() < SCREENER_FRESH
+        {
+            return Ok(body.clone());
+        }
     }
     let built = screener::build_screener(&state.cg, universe).await?;
     if !state.cg.is_replay() {
@@ -331,17 +386,21 @@ async fn community(State(state): State<Arc<AppState>>, Query(params): Query<Para
 async fn tape(State(state): State<Arc<AppState>>, Query(params): Query<Params>) -> Response {
     let bad = |message: &str| (StatusCode::BAD_REQUEST, Json(json!({ "message": message }))).into_response();
     let Some(tf) = crate::tape::Timeframe::parse(param(&params, "tf")) else {
-        return bad("Timeframe is 1d, 1w, or 1M.");
+        return bad("Timeframe is 15m, 1h, 4h, 1d, 1w, or 1M.");
     };
     let coin = param(&params, "coin");
     let pool = param(&params, "pool");
+    let rwa = param(&params, "rwa");
     if !coin.is_empty() && !crate::news::valid_coin_id(coin) {
         return bad("That coin id is not valid.");
     }
-    if coin.is_empty() && !crate::tape::is_base58_address(pool) {
+    if !rwa.is_empty() && !crate::news::valid_coin_id(rwa) {
+        return bad("That rwa id is not valid.");
+    }
+    if coin.is_empty() && rwa.is_empty() && !crate::tape::is_base58_address(pool) {
         return bad("No Solana pool on this name.");
     }
-    match crate::tape::load_tape(&state.cg, pool, coin, tf, param(&params, "label")).await {
+    match crate::tape::load_tape_with_rwa(&state.cg, pool, coin, rwa, tf, param(&params, "label")).await {
         Ok(body) => Json(body).into_response(),
         Err(error) => api_error(error),
     }
@@ -473,11 +532,12 @@ pub fn router(cg: Arc<Cg>) -> Router {
     routes(Arc::new(AppState::new(cg)))
 }
 
-/// Live server: same routes, plus the `/weekend` keeper. Its first pass runs at boot, so the first visitor
-/// after a restart does not wait for the cold CoinGecko fan-out, and later passes refresh before expiry.
+/// Live server: same routes, plus `/weekend` and `/screener` keepers. Their first pass runs at boot,
+/// so the first visitor after a restart does not wait for cold CoinGecko fan-outs, and later passes refresh before expiry.
 pub fn live_router(cg: Arc<Cg>) -> Router {
     let state = Arc::new(AppState::new(cg));
     spawn_weekend_keeper(state.clone());
+    spawn_screener_keeper(state.clone());
     routes(state)
 }
 
@@ -725,5 +785,107 @@ mod weekend_keeper_tests {
         assert_eq!(cache.len(), WEEKEND_KEYS);
         assert!(!cache.contains_key("k0"));
         assert!(cache.contains_key("new"));
+    }
+}
+
+#[cfg(test)]
+mod screener_keeper_tests {
+    use super::*;
+    use crate::session::et_instant;
+    use std::collections::HashMap;
+
+    const ORIGIN: &str = "https://pro-api.coingecko.com/api/v3";
+
+    fn screener_state() -> Arc<AppState> {
+        let mut r = HashMap::new();
+        r.insert("/insights?per_page=20".into(), Ok(Arc::new(json!([]))));
+        r.insert("/rwas/markets?order=volume_desc&per_page=50&page=1&sparkline=false".into(), Ok(Arc::new(json!([]))));
+        r.insert(
+            "/coins/markets?vs_currency=usd&category=solana-ecosystem&order=volume_desc&per_page=80&sparkline=false".into(),
+            Ok(Arc::new(json!([]))),
+        );
+        r.insert(
+            "/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=60&sparkline=false".into(),
+            Ok(Arc::new(json!([]))),
+        );
+        Arc::new(AppState::new(Arc::new(Cg::replay(r, et_instant(2026, 12, 5, 12, 0), ORIGIN))))
+    }
+
+    #[tokio::test]
+    async fn screener_keeper_warms_all_universe_at_boot_without_any_client() {
+        let state = screener_state();
+        let keeper = spawn_screener_keeper(state.clone());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !state.screener_cache.lock().unwrap().contains_key("all") && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        keeper.abort();
+        assert!(state.screener_cache.lock().unwrap().contains_key("all"), "screener keeper must warm Universe::All at boot");
+    }
+
+    #[tokio::test]
+    async fn screener_refresh_keeps_last_good_body_on_failure_and_clears_lock() {
+        let state = Arc::new(AppState::new(Arc::new(Cg::replay(HashMap::new(), et_instant(2026, 12, 5, 12, 0), ORIGIN))));
+        let dummy = ScreenerResponse {
+            source: "coingecko",
+            universe: "all",
+            fetched_at: "2026-12-05T12:00:00Z".into(),
+            partial: false,
+            summary: screener::ScreenerSummary { top_setup: None, largest_rwa_dislocation: None, top_solana_mover: None },
+            rows: Vec::new(),
+        };
+        state.screener_cache.lock().unwrap().insert("all", (Instant::now() - SCREENER_REFRESH_AFTER - Duration::from_secs(1), dummy));
+
+        refresh_screener(&state, Universe::All).await;
+        assert!(state.screener_cache.lock().unwrap().contains_key("all"));
+        assert!(state.screener_refreshing.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn http_tape_supports_15m_1h_4h_and_rejects_invalid_tf() {
+        let now_ms = et_instant(2026, 12, 5, 12, 0);
+        let pool = "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE";
+        let make_rows = |step: i64| -> Vec<Value> {
+            (0..24)
+                .map(|i| {
+                    let t = now_ms / 1000 - (24 - i) * step;
+                    let b = 100.0 + i as f64 * 0.2;
+                    json!([t, b, b + 0.5, b - 0.5, b + 0.1, 1500.0])
+                })
+                .collect()
+        };
+        let mut r = HashMap::new();
+        r.insert(
+            format!("/onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=15&limit=240&currency=usd&token=base"),
+            Ok(Arc::new(json!({"data": {"attributes": {"ohlcv_list": make_rows(900)}}}))),
+        );
+        r.insert(
+            format!("/onchain/networks/solana/pools/{pool}/ohlcv/hour?aggregate=1&limit=240&currency=usd&token=base"),
+            Ok(Arc::new(json!({"data": {"attributes": {"ohlcv_list": make_rows(3600)}}}))),
+        );
+        r.insert(
+            format!("/onchain/networks/solana/pools/{pool}/ohlcv/hour?aggregate=4&limit=240&currency=usd&token=base"),
+            Ok(Arc::new(json!({"data": {"attributes": {"ohlcv_list": make_rows(14_400)}}}))),
+        );
+        r.insert(
+            format!("/onchain/networks/solana/pools/{pool}"),
+            Ok(Arc::new(json!({"data": {"attributes": {"address": pool, "reserve_in_usd": "100000"}}}))),
+        );
+        let cg = Arc::new(Cg::replay(r, now_ms, ORIGIN));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router(cg)).await.unwrap() });
+
+        for tf in ["15m", "1h", "4h"] {
+            let res = reqwest::get(format!("http://{addr}/tape?pool={pool}&tf={tf}")).await.unwrap();
+            assert_eq!(res.status(), 200, "tf={tf}");
+            let body: Value = res.json().await.unwrap();
+            assert_eq!(body["tf"], tf);
+            assert!(body["reading"]["atr"].as_f64().is_some());
+        }
+        let bad = reqwest::get(format!("http://{addr}/tape?pool={pool}&tf=5m")).await.unwrap();
+        assert_eq!(bad.status(), 400);
+
+        server.abort();
     }
 }
