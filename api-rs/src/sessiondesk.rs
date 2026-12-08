@@ -21,10 +21,12 @@ use crate::{
     desk::{map_pool, pairs},
     session::{Side, et_instant, et_parts, nearest, next_session_open},
     snapshots::{data_dir, iso},
-    tape::{closed_candles, is_base58_address, read_ohlcv_list},
+    tape::{candles_from_market_chart, closed_candles, is_base58_address, read_ohlcv_list},
 };
 
-const TABLE_LIMIT: usize = 8;
+const TABLE_LIMIT: usize = 12;
+const FLAGSHIP_RWAS: &[&str] = &["microstrategy", "nvidia", "tesla", "spdr-s-p-500-etf-trust", "gold"];
+const FLAGSHIP_SYMBOLS: &[&str] = &["MSTR", "NVDA", "TSLA", "SPY", "SPYX", "XAU"];
 /// Parallel `/rwas/{id}?tokens=true` requests while picking the Solana names.
 const DETAIL_PARALLEL: usize = 8;
 /// RWA detail (token list per chain) barely changes, so it is cached for an hour.
@@ -554,10 +556,17 @@ fn chart_prices(chart: &Value) -> Vec<(f64, f64)> {
     pairs(chart.get("tokenized_prices"))
 }
 
+fn is_flagship_rwa(market: &Value) -> bool {
+    let id = market.get("id").and_then(Value::as_str).unwrap_or("");
+    let sym = market.get("symbol").and_then(Value::as_str).unwrap_or("").to_uppercase();
+    FLAGSHIP_RWAS.contains(&id) || FLAGSHIP_SYMBOLS.contains(&sym.as_str())
+}
+
 struct Raw {
     market: Value,
     detail: Value,
     chart: Value,
+    proxy_chart: Option<Value>,
     pools: Option<Arc<Value>>,
     ohlcv: Option<Arc<Value>>,
     trades: TradePages,
@@ -578,7 +587,7 @@ pub async fn build_session_desk_assets(cg: &Cg, ids: &[String]) -> Result<(i64, 
     let now = cg.now_ms();
     let close_at = last_session_close(now);
     let wanted: Vec<&str> = ids.iter().map(String::as_str).filter(|s| !s.is_empty()).take(16).collect();
-    let per_page = if wanted.is_empty() { 20 } else { 50 };
+    let per_page = 50;
     let pages: &[u32] = if wanted.is_empty() { &[1] } else { &[1, 2] };
     let mut markets: Vec<Value> = Vec::new();
     for page in pages {
@@ -592,13 +601,39 @@ pub async fn build_session_desk_assets(cg: &Cg, ids: &[String]) -> Result<(i64, 
             break;
         }
     }
+    if wanted.is_empty() {
+        let missing: Vec<&str> = FLAGSHIP_RWAS
+            .iter()
+            .copied()
+            .filter(|fid| !markets.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(*fid)))
+            .collect();
+        if !missing.is_empty()
+            && let Ok(extra) = cg
+                .get(&format!("/rwas/markets?ids={}&sparkline=false", encode_uri_component(&missing.join(","))), mins(1))
+                .await
+            && let Some(rows) = extra.as_array()
+        {
+            for row in rows {
+                if let Some(id) = row.get("id").and_then(Value::as_str)
+                    && !markets.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(id))
+                {
+                    markets.push(row.clone());
+                }
+            }
+        }
+    }
     let queue: Vec<Value> = if wanted.is_empty() {
         markets
+            .into_iter()
+            .enumerate()
+            .filter(|(idx, m)| *idx < 24 || is_flagship_rwa(m))
+            .map(|(_, m)| m)
+            .collect()
     } else {
         markets.into_iter().filter(|m| m.get("id").and_then(Value::as_str).is_some_and(|id| wanted.contains(&id))).collect()
     };
     // Details are fetched in parallel (they only say which chains a token lives on, so they keep for an hour);
-    // market order is kept, and the default table still stops at TABLE_LIMIT Solana names.
+    // flagship RWAs are guaranteed slots alongside the top-volume Solana names up to TABLE_LIMIT.
     let queue_ref = &queue;
     let details: Vec<Value> = map_pool(queue.len(), DETAIL_PARALLEL, |i| {
         async move {
@@ -614,15 +649,28 @@ pub async fn build_session_desk_assets(cg: &Cg, ids: &[String]) -> Result<(i64, 
         .boxed()
     })
     .await;
-    let mut picked: Vec<(Value, Value)> = Vec::new();
-    for (market, detail) in queue.iter().zip(details) {
-        if wanted.is_empty() && picked.len() >= TABLE_LIMIT {
-            break;
-        }
+    let mut flagship_picked: Vec<(Value, Value)> = Vec::new();
+    let mut other_picked: Vec<(Value, Value)> = Vec::new();
+    for (market, detail) in queue.into_iter().zip(details) {
         if market.get("id").and_then(Value::as_str).is_none() || solana_token(&detail).is_none() {
             continue;
         }
-        picked.push((market.clone(), detail));
+        if wanted.is_empty() && is_flagship_rwa(&market) {
+            flagship_picked.push((market, detail));
+        } else {
+            other_picked.push((market, detail));
+        }
+    }
+    let mut picked: Vec<(Value, Value)> = if wanted.is_empty() {
+        let mut combined = flagship_picked;
+        combined.extend(other_picked);
+        combined.truncate(TABLE_LIMIT);
+        combined
+    } else {
+        other_picked
+    };
+    if picked.len() > TABLE_LIMIT && wanted.is_empty() {
+        picked.truncate(TABLE_LIMIT);
     }
     let picked_ref = &picked;
     let raws: Vec<Raw> = map_pool(picked.len(), 4, |i| {
@@ -645,10 +693,23 @@ pub async fn build_session_desk_assets(cg: &Cg, ids: &[String]) -> Result<(i64, 
                     .ok(),
                 None => None,
             };
+            let onchain_daily_count = ohlcv
+                .as_deref()
+                .and_then(|b| read_ohlcv_list(b).ok())
+                .map_or(0, |parsed| closed_candles(parsed, now, 86_400).len());
+            let proxy_chart = if onchain_daily_count < MIN_CLOSED_CANDLES {
+                cg.get(&format!("/rwas/{id}/market_chart?days=35&interval=hourly"), mins(5))
+                    .await
+                    .ok()
+                    .map(|c| (*c).clone())
+            } else {
+                None
+            };
             Raw {
                 market: market.clone(),
                 detail: detail.clone(),
                 chart: chart.map(|c| (*c).clone()).unwrap_or(Value::Null),
+                proxy_chart,
                 pools,
                 ohlcv,
                 trades,
@@ -678,28 +739,66 @@ pub async fn build_session_desk_assets(cg: &Cg, ids: &[String]) -> Result<(i64, 
         let m = encode_uri_component(&mint);
         let id = raw.market.get("id").and_then(Value::as_str).unwrap_or("").to_string();
         let ticker = raw.market.get("symbol").and_then(Value::as_str).unwrap_or("").to_uppercase();
-        let tape = if let (Some(addr), Some(ohlcv_body)) = (pool.address.as_ref(), raw.ohlcv.as_deref())
-            && let Ok(parsed) = read_ohlcv_list(ohlcv_body)
-        {
-            let daily = closed_candles(parsed, now, 86_400);
-            if daily.is_empty() {
-                None
+        let onchain_daily = match (pool.address.as_ref(), raw.ohlcv.as_deref()) {
+            (Some(_), Some(ohlcv_body)) => read_ohlcv_list(ohlcv_body)
+                .map(|parsed| closed_candles(parsed, now, 86_400))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let proxy_daily = raw
+            .proxy_chart
+            .as_ref()
+            .map(|c| candles_from_market_chart(c, 86_400, now))
+            .unwrap_or_default();
+
+        let ctx = TapeContext {
+            reserve_usd: pool.reserve_usd,
+            gap_pct: gap,
+            off_hours: !in_regular_session(now),
+            parity_span,
+        };
+        let tape = if onchain_daily.len() >= MIN_CLOSED_CANDLES {
+            let addr = pool.address.as_ref().expect("onchain_daily requires pool address");
+            let reading = score_tape(&onchain_daily, ctx);
+            let prev_close = onchain_daily.len().checked_sub(2).map(|idx| fmt_price(onchain_daily[idx].c));
+            let previous = match (prev_close, reading.range_low, reading.range_high) {
+                (Some(pc), Some(lo), Some(hi)) => format!("Prev close {pc} · 20d {}–{}", fmt_price(lo), fmt_price(hi)),
+                (Some(pc), _, _) => format!("Prev close {pc}"),
+                _ => String::new(),
+            };
+            let note = "Solana DEX pool (on-chain). Not the NYSE tape.".to_string();
+            let ohlcv_url = format!("{origin}/onchain/networks/solana/pools/{addr}/ohlcv/day?aggregate=1&limit=240&currency=usd&token=base");
+            Some(reading.into_pool_card(addr.clone(), format!("{ticker} pool"), previous, ohlcv_url, Some("coingecko-onchain"), Some(note)))
+        } else if !proxy_daily.is_empty() && proxy_daily.len() >= onchain_daily.len() {
+            let reading = score_tape(&proxy_daily, ctx);
+            let prev_close = proxy_daily.len().checked_sub(2).map(|idx| fmt_price(proxy_daily[idx].c));
+            let previous = match (prev_close, reading.range_low, reading.range_high) {
+                (Some(pc), Some(lo), Some(hi)) => format!("Prev close {pc} · 20d {}–{}", fmt_price(lo), fmt_price(hi)),
+                (Some(pc), _, _) => format!("Prev close {pc}"),
+                _ => String::new(),
+            };
+            let note = if proxy_daily.len() < MIN_CLOSED_CANDLES {
+                closed_candle_note(proxy_daily.len())
             } else {
-                let reading = score_tape(&daily, TapeContext { reserve_usd: pool.reserve_usd, gap_pct: gap, off_hours: !in_regular_session(now) });
-                let prev_close = daily.len().checked_sub(2).map(|idx| fmt_price(daily[idx].c));
-                let previous = match (prev_close, reading.range_low, reading.range_high) {
-                    (Some(pc), Some(lo), Some(hi)) => format!("Prev close {pc} · 20d {}–{}", fmt_price(lo), fmt_price(hi)),
-                    (Some(pc), _, _) => format!("Prev close {pc}"),
-                    _ => String::new(),
-                };
-                let note = if daily.len() < MIN_CLOSED_CANDLES {
-                    closed_candle_note(daily.len())
-                } else {
-                    "Solana DEX pool (on-chain). Not the NYSE tape.".to_string()
-                };
-                let ohlcv_url = format!("{origin}/onchain/networks/solana/pools/{addr}/ohlcv/day?aggregate=1&limit=240&currency=usd&token=base");
-                Some(reading.into_pool_card(addr.clone(), format!("{ticker} pool"), previous, ohlcv_url, Some(note)))
-            }
+                "CoinGecko RWA tokenized market_chart (proxy, <20d on-chain pool history).".to_string()
+            };
+            let ohlcv_url = format!("{origin}/rwas/{id}/market_chart?days=35&interval=hourly");
+            Some(reading.into_pool_card(
+                pool.address.clone().unwrap_or_default(),
+                format!("{ticker} tokenized proxy"),
+                previous,
+                ohlcv_url,
+                Some("coingecko-rwa-proxy"),
+                Some(note),
+            ))
+        } else if !onchain_daily.is_empty() {
+            let addr = pool.address.as_ref().expect("onchain_daily requires pool address");
+            let reading = score_tape(&onchain_daily, ctx);
+            let prev_close = onchain_daily.len().checked_sub(2).map(|idx| fmt_price(onchain_daily[idx].c));
+            let previous = prev_close.map_or_else(String::new, |pc| format!("Prev close {pc}"));
+            let note = closed_candle_note(onchain_daily.len());
+            let ohlcv_url = format!("{origin}/onchain/networks/solana/pools/{addr}/ohlcv/day?aggregate=1&limit=240&currency=usd&token=base");
+            Some(reading.into_pool_card(addr.clone(), format!("{ticker} pool"), previous, ohlcv_url, Some("coingecko-onchain"), Some(note)))
         } else {
             None
         };
@@ -877,7 +976,7 @@ mod phase1_tests {
 
         let mut r = HashMap::new();
         r.insert(
-            "/rwas/markets?order=volume_desc&per_page=20&page=1&sparkline=false".into(),
+            "/rwas/markets?order=volume_desc&per_page=50&page=1&sparkline=false".into(),
             ok(json!([
                 {"id": "nvidia", "symbol": "nvda", "name": "Nvidia", "asset_type": "stock", "tokenized_market_data": {"current_price": 106.2}},
                 {"id": "apple", "symbol": "aapl", "name": "Apple", "asset_type": "stock", "tokenized_market_data": {"current_price": 106.2}},
@@ -931,5 +1030,90 @@ mod phase1_tests {
         assert!(nvda["tape"]["score"].as_u64().unwrap() >= 70);
         assert!(nvda["tape"]["level"].as_f64().unwrap() < nvda["tape"]["entry"].as_f64().unwrap());
         assert!(nvda["tape"]["factors"]["manipulation"].as_u64().unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn rwa_with_fewer_than_twenty_onchain_candles_falls_back_to_rwa_market_chart_and_includes_flagships() {
+        let now_ms = et_instant(2026, 12, 5, 12, 0);
+        let day = 86_400;
+        let base_day = (now_ms / 1000) - ((now_ms / 1000).rem_euclid(day)) - 25 * day;
+        let close_ms = last_session_close(now_ms);
+        let mint_ok = "So11111111111111111111111111111111111111112";
+        let mint_short = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+        let pool_short = "2yfN16vb3Fmmj7uFYPbfzyvYNAvSxEtNyd1dtXzzPvEx";
+
+        // Build 15 non-flagship RWAs ahead of MSTR so TABLE_LIMIT=12 would drop MSTR without flagship priority.
+        let mut markets: Vec<Value> = (0..14)
+            .map(|i| {
+                json!({
+                    "id": if i == 0 { "anthropic".to_string() } else { format!("other-{i}") },
+                    "symbol": if i == 0 { "ant".to_string() } else { format!("oth{i}") },
+                    "name": format!("Other {i}"),
+                    "asset_type": "stock",
+                    "tokenized_market_data": {"current_price": 115.6}
+                })
+            })
+            .collect();
+        markets.push(json!({
+            "id": "microstrategy",
+            "symbol": "mstr",
+            "name": "Strategy",
+            "asset_type": "stock",
+            "tokenized_market_data": {"current_price": 350.0}
+        }));
+
+        let mut r = HashMap::new();
+        r.insert("/rwas/markets?order=volume_desc&per_page=50&page=1&sparkline=false".into(), ok(Value::Array(markets)));
+
+        let mut hourly_prices = Vec::new();
+        let mut hourly_vols = Vec::new();
+        for d in 0..26 {
+            for h in [2, 12, 22] {
+                let ts_ms = (base_day + d * day + h * 3_600) as f64 * 1000.0;
+                let p = 100.0 + d as f64 * 0.4 + (h as f64 - 12.0) * 0.05;
+                hourly_prices.push(json!([ts_ms, p]));
+                hourly_vols.push(json!([ts_ms, 120_000.0]));
+            }
+        }
+        let proxy_chart = json!({ "tokenized_prices": hourly_prices, "tokenized_total_volumes": hourly_vols });
+
+        for i in 0..14 {
+            let id = if i == 0 { "anthropic".to_string() } else { format!("other-{i}") };
+            let mint = if i == 0 { mint_short } else { mint_ok };
+            r.insert(format!("/rwas/{id}?tokens=true"), ok(json!({"tokens": [{"id": format!("{id}-sol"), "platforms": {"solana": mint}}]})));
+            r.insert(
+                format!("/rwas/{id}/market_chart?days=8&interval=hourly"),
+                ok(json!({"tokenized_prices": [[close_ms - 60_000, 115.0], [now_ms - 60_000, 115.6]]})),
+            );
+            r.insert(format!("/rwas/{id}/market_chart?days=35&interval=hourly"), ok(proxy_chart.clone()));
+        }
+        r.insert("/rwas/microstrategy?tokens=true".into(), ok(json!({"tokens": [{"id": "mstrx", "platforms": {"solana": mint_ok}}]})));
+        r.insert(
+            "/rwas/microstrategy/market_chart?days=8&interval=hourly".into(),
+            ok(json!({"tokenized_prices": [[close_ms - 60_000, 340.0], [now_ms - 60_000, 350.0]]})),
+        );
+        r.insert("/rwas/microstrategy/market_chart?days=35&interval=hourly".into(), ok(proxy_chart.clone()));
+
+        // ANT has a pool with only 19 daily candles on-chain.
+        r.insert(
+            format!("/onchain/networks/solana/tokens/{mint_short}/pools"),
+            ok(json!({"data": [{"attributes": {"address": pool_short, "reserve_in_usd": "80000"}}]})),
+        );
+        r.insert(
+            format!("/onchain/networks/solana/pools/{pool_short}/ohlcv/day?aggregate=1&limit=240&currency=usd&token=base"),
+            ok(json!({"data": {"attributes": {"ohlcv_list": bullish_ohlcv_rows(base_day).into_iter().take(19).collect::<Vec<_>>()}}})),
+        );
+        // Other mint has no pool at all -> falls back to coingecko-rwa-proxy too.
+        r.insert(format!("/onchain/networks/solana/tokens/{mint_ok}/pools"), ok(json!({"data": []})));
+
+        let cg = Cg::replay(r, now_ms, ORIGIN);
+        let desk = build_session_desk(&cg, &[]).await.expect("session desk builds");
+        let assets = desk["assets"].as_array().unwrap();
+        assert_eq!(assets.len(), TABLE_LIMIT);
+        assert!(assets.iter().any(|a| a["id"] == "microstrategy"), "flagship MSTR must be included");
+        let ant = assets.iter().find(|a| a["id"] == "anthropic").expect("ANT included");
+        assert_eq!(ant["tape"]["source"], "coingecko-rwa-proxy");
+        assert!(ant["tape"]["score"].as_u64().unwrap() > 0);
+        assert!(ant["tape"]["atr"].as_f64().is_some());
     }
 }

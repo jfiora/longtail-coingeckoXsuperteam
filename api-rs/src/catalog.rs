@@ -17,7 +17,13 @@ use crate::{
 
 const STABLES: &[&str] = &[
     "usdt", "usdc", "usds", "usde", "usdg", "usdy", "usd1", "pyusd", "usyc", "fdusd", "dai", "usdp", "tusd", "eurc", "usdt0", "rlusd", "usdd", "frax",
-    "crvusd", "gho", "usd0", "susds", "susde", "usdtb", "busd", "lusd",
+    "crvusd", "gho", "usd0", "susds", "susde", "usdtb", "busd", "lusd", "sofid", "figr_heloc", "figr-heloc", "usdr", "usdai", "jupusd", "syrupusdc",
+    "syrupusdt", "ousg", "buidl", "ustb", "usdx", "usdq", "usdl", "usdm", "usdb", "eurcv", "xsgd", "gyen", "zusd", "tryb", "brz", "cnhc", "usdn",
+    "usdk", "mim", "fei", "alusd", "dola", "mkusd", "fxusd", "buck", "usdv",
+];
+const STABLE_IDS: &[&str] = &[
+    "sofiusd", "figure-heloc", "usd-coin", "tether", "ethena-usde", "ondo-us-dollar-yield", "paypal-usd", "first-digital-usd", "true-usd",
+    "paxos-standard", "eurc", "blackrock-usd-institutional-digital-liquidity-fund", "hashnote-usyc",
 ];
 const SEARCH_TTL: Duration = Duration::from_secs(5 * 60);
 const SEARCH_CACHE_CAP: usize = 64;
@@ -75,6 +81,39 @@ pub fn is_stablecoin(symbol: &str) -> bool {
     STABLES.contains(&symbol.trim().to_lowercase().as_str())
 }
 
+pub fn is_stable_entry(id: &str, symbol: &str, price: Option<f64>, stable_category_ids: &HashSet<String>) -> bool {
+    let id_norm = id.trim().to_lowercase();
+    if is_stablecoin(symbol) || STABLE_IDS.contains(&id_norm.as_str()) {
+        return true;
+    }
+    if stable_category_ids.contains(&id_norm) {
+        return price.is_none_or(|p| p.is_finite() && (0.90..=1.10).contains(&p));
+    }
+    false
+}
+
+/// Canonical asset group for wrapped/tokenized duplicates (`sol`/`wsol`, `btc`/`wbtc`/`cbbtc`, `xau`/`paxg`).
+/// Returns `(group, is_canonical_native)`.
+pub fn canonical_group(id: &str, symbol: &str) -> Option<(&'static str, bool)> {
+    let id_l = id.trim().to_lowercase();
+    let sym_l = symbol.trim().to_lowercase();
+    if matches!(id_l.as_str(), "solana" | "wrapped-solana") || matches!(sym_l.as_str(), "sol" | "wsol") {
+        return Some(("sol", id_l == "solana"));
+    }
+    if matches!(id_l.as_str(), "bitcoin" | "wrapped-bitcoin" | "coinbase-wrapped-btc" | "solv-btc" | "tbtc" | "binance-bitcoin")
+        || matches!(sym_l.as_str(), "btc" | "wbtc" | "cbbtc" | "btcb")
+    {
+        return Some(("btc", id_l == "bitcoin"));
+    }
+    if matches!(id_l.as_str(), "ethereum" | "weth" | "wrapped-ether") || matches!(sym_l.as_str(), "eth" | "weth") {
+        return Some(("eth", id_l == "ethereum"));
+    }
+    if matches!(id_l.as_str(), "gold" | "pax-gold" | "tether-gold") || matches!(sym_l.as_str(), "xau" | "paxg" | "xaut") {
+        return Some(("xau", id_l == "gold"));
+    }
+    None
+}
+
 fn finite_num(v: Option<&Value>) -> Option<f64> {
     v.and_then(Value::as_f64).filter(|x| x.is_finite())
 }
@@ -98,18 +137,38 @@ pub fn stocks_from(batches: &[Vec<Value>]) -> Vec<StockChoice> {
 }
 
 pub fn cryptos_from_category(coins: &[Value], category: &'static str, limit: usize) -> Vec<CoinChoice> {
+    cryptos_from_category_with_filters(coins, category, limit, &HashSet::new(), &HashSet::new())
+}
+
+fn cryptos_from_category_with_filters(
+    coins: &[Value],
+    category: &'static str,
+    limit: usize,
+    stable_category_ids: &HashSet<String>,
+    blocked_groups: &HashSet<&'static str>,
+) -> Vec<CoinChoice> {
     coins
         .iter()
-        .filter(|c| !is_stablecoin(c.get("symbol").and_then(Value::as_str).unwrap_or("")))
-        .take(limit)
         .filter_map(|coin| {
+            let id = coin.get("id").and_then(Value::as_str)?;
+            let symbol = coin.get("symbol").and_then(Value::as_str)?;
+            let price = finite_num(coin.get("current_price"));
+            if is_stable_entry(id, symbol, price, stable_category_ids) {
+                return None;
+            }
+            if let Some((group, is_native)) = canonical_group(id, symbol)
+                && !is_native
+                && blocked_groups.contains(group)
+            {
+                return None;
+            }
             let change = finite_num(coin.get("price_change_percentage_24h"));
             Some(CoinChoice {
-                id: coin.get("id").and_then(Value::as_str)?.to_string(),
-                ticker: coin.get("symbol").and_then(Value::as_str)?.to_uppercase(),
+                id: id.to_string(),
+                ticker: symbol.to_uppercase(),
                 name: coin.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
                 image: https(coin.get("image").and_then(Value::as_str)),
-                price: finite_num(coin.get("current_price")),
+                price,
                 change,
                 category,
                 market_cap: finite_num(coin.get("market_cap")),
@@ -117,6 +176,7 @@ pub fn cryptos_from_category(coins: &[Value], category: &'static str, limit: usi
                 change_24h: change,
             })
         })
+        .take(limit)
         .collect()
 }
 
@@ -124,13 +184,38 @@ pub fn cryptos_from(coins: &[Value]) -> Vec<CoinChoice> {
     cryptos_from_category(coins, "solana", 30)
 }
 
+fn better_canonical(candidate: &CoinChoice, existing: &CoinChoice) -> bool {
+    let cand_nat = canonical_group(&candidate.id, &candidate.ticker).is_some_and(|(_, nat)| nat);
+    let exist_nat = canonical_group(&existing.id, &existing.ticker).is_some_and(|(_, nat)| nat);
+    if cand_nat != exist_nat {
+        return cand_nat;
+    }
+    let cand_mc = candidate.market_cap.unwrap_or(0.0);
+    let exist_mc = existing.market_cap.unwrap_or(0.0);
+    if (cand_mc - exist_mc).abs() > 1.0 {
+        return cand_mc > exist_mc;
+    }
+    candidate.volume_24h.unwrap_or(0.0) > existing.volume_24h.unwrap_or(0.0)
+}
+
 pub fn merge_cryptos(solana: Vec<CoinChoice>, majors: Vec<CoinChoice>) -> Vec<CoinChoice> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::with_capacity(solana.len() + majors.len());
+    let mut seen_ids = HashSet::new();
+    let mut group_idx: HashMap<&'static str, usize> = HashMap::new();
+    let mut out: Vec<CoinChoice> = Vec::with_capacity(solana.len() + majors.len());
     for coin in solana.into_iter().chain(majors) {
-        if seen.insert(coin.id.clone()) {
-            out.push(coin);
+        if !seen_ids.insert(coin.id.clone()) {
+            continue;
         }
+        if let Some((group, _)) = canonical_group(&coin.id, &coin.ticker) {
+            if let Some(&idx) = group_idx.get(group) {
+                if better_canonical(&coin, &out[idx]) {
+                    out[idx] = coin;
+                }
+                continue;
+            }
+            group_idx.insert(group, out.len());
+        }
+        out.push(coin);
     }
     out
 }
@@ -176,9 +261,10 @@ pub async fn load_catalog(cg: &Cg) -> Result<Catalog, ApiError> {
             break;
         }
     }
-    let (solana_res, majors_res) = tokio::join!(
+    let (solana_res, majors_res, stables_res) = tokio::join!(
         cg.get("/coins/markets?vs_currency=usd&category=solana-ecosystem&order=volume_desc&per_page=80&sparkline=false", Duration::from_secs(60)),
         cg.get("/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=60&sparkline=false", Duration::from_secs(60)),
+        cg.get("/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=250&page=1&sparkline=false", Duration::from_secs(15 * 60)),
     );
     let solana_rows = match &solana_res {
         Ok(v) => v.as_array().map_or(&[][..], Vec::as_slice),
@@ -193,10 +279,32 @@ pub async fn load_catalog(cg: &Cg) -> Result<Catalog, ApiError> {
     if let (Err(e), Err(_)) = (solana_res.as_ref(), majors_res.as_ref()) {
         return Err(ApiError::from(e.clone()));
     }
+    let stable_category_ids: HashSet<String> = stables_res
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get("id").and_then(Value::as_str).map(|s| s.trim().to_lowercase()))
+        .collect();
 
-    let solana = cryptos_from_category(solana_rows, "solana", 30);
-    let majors = cryptos_from_category(majors_rows, "major", 25);
-    let body = Catalog { stocks: stocks_from(&batches), cryptos: merge_cryptos(solana, majors) };
+    let stocks = stocks_from(&batches);
+    let mut blocked_groups: HashSet<&'static str> = HashSet::new();
+    for s in &stocks {
+        if let Some((g, _)) = canonical_group(&s.id, &s.ticker) {
+            blocked_groups.insert(g);
+        }
+    }
+    for row in solana_rows.iter().chain(majors_rows.iter()) {
+        let id = row.get("id").and_then(Value::as_str).unwrap_or("");
+        let sym = row.get("symbol").and_then(Value::as_str).unwrap_or("");
+        if let Some((g, true)) = canonical_group(id, sym) {
+            blocked_groups.insert(g);
+        }
+    }
+
+    let solana = cryptos_from_category_with_filters(solana_rows, "solana", 30, &stable_category_ids, &blocked_groups);
+    let majors = cryptos_from_category_with_filters(majors_rows, "major", 25, &stable_category_ids, &blocked_groups);
+    let body = Catalog { stocks, cryptos: merge_cryptos(solana, majors) };
     if !cg.is_replay() {
         *CACHE.lock().unwrap() = Some((Instant::now(), body.clone()));
     }
@@ -395,5 +503,47 @@ mod tests {
         assert_eq!(res.cryptos[0].category, "search");
         assert_eq!(res.cryptos[0].price, Some(24.5));
         assert_eq!(res.cryptos[0].market_cap, Some(15e9));
+    }
+
+    #[tokio::test]
+    async fn load_catalog_excludes_fixed_peg_stables_and_deduplicates_wrapped_variants() {
+        let mut r = HashMap::new();
+        r.insert(
+            "/rwas/markets?order=volume_desc&per_page=50&page=1&sparkline=false".into(),
+            ok(json!([{"id": "gold", "symbol": "xau", "name": "Gold", "asset_type": "commodity"}])),
+        );
+        r.insert(
+            "/coins/markets?vs_currency=usd&category=solana-ecosystem&order=volume_desc&per_page=80&sparkline=false".into(),
+            ok(json!([
+                {"id": "sofiusd", "symbol": "sofid", "name": "SoFi USD", "current_price": 0.999},
+                {"id": "wrapped-solana", "symbol": "wsol", "name": "Wrapped SOL", "current_price": 60.1},
+                {"id": "solana", "symbol": "sol", "name": "Solana", "current_price": 60.14, "market_cap": 30e9},
+                {"id": "coinbase-wrapped-btc", "symbol": "cbbtc", "name": "cbBTC", "current_price": 47731.0, "market_cap": 2e9},
+                {"id": "wrapped-bitcoin", "symbol": "wbtc", "name": "WBTC", "current_price": 47765.0, "market_cap": 10e9},
+                {"id": "pax-gold", "symbol": "paxg", "name": "PAX Gold", "current_price": 3743.28, "market_cap": 600e6},
+                {"id": "jupiter-exchange-solana", "symbol": "jup", "name": "Jupiter", "current_price": 0.5}
+            ])),
+        );
+        r.insert(
+            "/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=60&sparkline=false".into(),
+            ok(json!([
+                {"id": "figure-heloc", "symbol": "figr_heloc", "name": "Figure HELOC", "current_price": 1.058},
+                {"id": "pegged-custom", "symbol": "pegx", "name": "Pegged X", "current_price": 1.001},
+                {"id": "bitcoin", "symbol": "btc", "name": "Bitcoin", "current_price": 47724.0, "market_cap": 1.8e12}
+            ])),
+        );
+        r.insert(
+            "/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=250&page=1&sparkline=false".into(),
+            ok(json!([
+                {"id": "pegged-custom", "symbol": "pegx", "current_price": 1.001}
+            ])),
+        );
+
+        let cg = Cg::replay(r, 1_796_000_000_000, ORIGIN);
+        let cat = load_catalog(&cg).await.expect("catalog loads");
+        let ids: Vec<&str> = cat.cryptos.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["solana", "jupiter-exchange-solana", "bitcoin"]);
+        assert_eq!(cat.stocks.len(), 1);
+        assert_eq!(cat.stocks[0].id, "gold");
     }
 }
