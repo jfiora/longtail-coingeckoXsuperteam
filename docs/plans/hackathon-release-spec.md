@@ -1,6 +1,6 @@
 # Spec — Fases Pendientes hacia Release v1.0 (Hackathon Superteam × CoinGecko × Seeker)
 
-**Estado:** Borrador para aprobación del mantenedor (flujo spec-driven según [`AGENTS.md`](../../AGENTS.md))  
+**Estado:** Fase A completada (Fases B–D pendientes de ejecución según [`AGENTS.md`](../../AGENTS.md))  
 **Fecha:** 8 dic 2026  
 **Deadline del track:** **15 dic 2026, 23:59 UTC** *(Listing: "Long Tail: Seeker Mobile Apps with CoinGecko Data")*  
 **Documentos relacionados:** [`AGENTS.md`](../../AGENTS.md) · [`DESIGN_SYSTEM.md`](../DESIGN_SYSTEM.md) · [`seeker-app.md`](seeker-app.md) · [`product-v3.md`](product-v3.md) · [`railway-postgres-state.md`](railway-postgres-state.md)  
@@ -62,25 +62,25 @@ El objetivo es pasar de una app visualmente sólida pero con datos fríos y feat
 
 ## 5. Fases Pendientes
 
-### Fase A — Datos Vivos, Motor Multi-Timeframe y Screener Sano (`api-rs`)
+### Fase A — Datos Vivos, Motor Multi-Timeframe y Screener Sano (`api-rs`) ✅ COMPLETADA
 **Objetivo:** Eliminar el "todo en `WAIT` / `0`", acelerar `/screener` en frío y limpiar el catálogo.
 
-#### A.1 Pre-calentamiento de `/screener` al boot (`api-rs/src/server.rs`)
-- Agregar `spawn_screener_keeper` junto a `spawn_weekend_keeper` en `live_router`:
+#### A.1 Pre-calentamiento de `/screener` al boot (`api-rs/src/server.rs`) — ✅
+- [x] Agregar `spawn_screener_keeper` junto a `spawn_weekend_keeper` en `live_router`:
   - Calienta `Universe::All` al iniciar y lo refresca periódicamente antes de expirar `SCREENER_STALE` (evitando bloquear requests de la app en Railway).
   - Mantener el patrón *stale-while-revalidate* sin fan-outs duplicados (`screener_build_lock`).
 
-#### A.2 Higiene del catálogo y cobertura RWA (`api-rs/src/catalog.rs`, `screener.rs`, `sessiondesk.rs`)
-- Ampliar `STABLES` para excluir stablecoins/tokens de paridad fija observados (`sofid`, `figr_heloc`, etc.) y filtrar monedas cuyo `current_price` sea estable pegado a `$1.00` si pertenecen a categorías stablecoin.
-- Deduplicar equivalentes wrapped manteniendo la entrada canónica de mayor liquidez/relevancia (`sol` vs `wsol`, `btc` vs `wbtc`/`cbbtc`, `xau` vs `paxg` claramente diferenciados por universo `rwa` vs `solana`).
-- Asegurar presencia de los RWAs insignia (incluyendo `MSTR`, `NVDA`, `TSLA`, `SPYx`/`SPY`, `XAU`) cuando estén en `/rwas/markets`.
-- Si un RWA en `/weekend` tiene `< 20` velas diarias on-chain (ej. `ANT` con 19, `KORU`, `SOXL`), habilitar fallback a `/rwas/{id}/market_chart` (`tokenized_prices`) para el cálculo de cinta/tendencia, marcando `source = "coingecko-rwa-proxy"` (o nota explícita) en lugar de devolver `unavailable`.
+#### A.2 Higiene del catálogo y cobertura RWA (`api-rs/src/catalog.rs`, `screener.rs`, `sessiondesk.rs`) — ✅
+- [x] Ampliar `STABLES` para excluir stablecoins/tokens de paridad fija observados (`sofid`, `figr_heloc`, etc.) y filtrar monedas cuyo `current_price` sea estable pegado a `$1.00` si pertenecen a categorías stablecoin.
+- [x] Deduplicar equivalentes wrapped manteniendo la entrada canónica de mayor liquidez/relevancia (`sol` vs `wsol`, `btc` vs `wbtc`/`cbbtc`, `xau` vs `paxg` claramente diferenciados por universo `rwa` vs `solana`).
+- [x] Asegurar presencia de los RWAs insignia (incluyendo `MSTR`, `NVDA`, `TSLA`, `SPYx`/`SPY`, `XAU`) cuando estén en `/rwas/markets`.
+- [x] Si un RWA en `/weekend` tiene `< 20` velas diarias on-chain (ej. `ANT` con 19, `KORU`, `SOXL`), habilitar fallback a `/rwas/{id}/market_chart` (`tokenized_prices`) para el cálculo de cinta/tendencia, marcando `source = "coingecko-rwa-proxy"` (o nota explícita) en lugar de devolver `unavailable`.
 
-#### A.3 Motor Multi-Timeframe y Score Continuo (`api-rs/src/tape.rs`, `analytics.rs`, `screener.rs`)
-- Extender `Timeframe` en `GET /tape` para soportar `15m`, `1h`, `4h` además de `1d`, `1w`, `1M`:
+#### A.3 Motor Multi-Timeframe y Score Continuo (`api-rs/src/tape.rs`, `analytics.rs`, `screener.rs`) — ✅
+- [x] Extender `Timeframe` en `GET /tape` para soportar `15m`, `1h`, `4h` además de `1d`, `1w`, `1M`:
   - Pools Solana: `/onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=15` (`15m`) y `/ohlcv/hour?aggregate=1|4` (`1h`, `4h`).
   - Fallback spot: `/coins/{id}/ohlc?vs_currency=usd&days=1|7` cuando no hay pool Solana calificado.
-- Separar **Conviction Score (`0–100`)** de **Guardrail**:
+- [x] Separar **Conviction Score (`0–100`)** de **Guardrail**:
   - Cuando haya `>= 20` velas cerradas pero el margen entre `long_score` y `short_score` sea `< 12` o `< 60`, conservar `tapeScore` y `convictionScore` reales calculados (no pisarlos a `0`), exponiendo `side: null` (`Range / Wait`) junto con `lean: "long" | "short" | "neutral"` y `atr` para la banda de rango.
   - En RWAs, incorporar el `|gap|` contra cierre NYSE y la paridad entre emisores al sesgo/alerta cuando el mercado NYSE está cerrado.
 
