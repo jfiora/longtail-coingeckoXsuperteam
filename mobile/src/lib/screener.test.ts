@@ -98,6 +98,7 @@ test('proxies are labeled', () => {
   assert.match(priceLabel(row({ universe: 'rwa' })), /proxy/)
   assert.equal(priceLabel(row({ universe: 'majors' })), 'Price')
   assert.match(sourceLabel('coingecko-spot'), /proxy/)
+  assert.match(sourceLabel('coingecko-rwa-proxy'), /proxy/)
   assert.equal(sourceLabel('coingecko-onchain'), 'Solana DEX pool (on-chain)')
 })
 

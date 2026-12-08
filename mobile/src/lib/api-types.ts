@@ -21,7 +21,7 @@ export type ConvictionSummary = {
 
 export type Universe = 'all' | 'rwa' | 'solana' | 'majors'
 
-export type RowSource = 'coingecko-onchain' | 'coingecko-spot' | 'unavailable'
+export type RowSource = 'coingecko-onchain' | 'coingecko-spot' | 'coingecko-rwa-proxy' | 'unavailable'
 
 export type ScreenerRow = {
   id: string
