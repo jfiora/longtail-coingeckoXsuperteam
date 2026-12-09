@@ -1,6 +1,6 @@
 # Spec — Fases Pendientes hacia Release v1.0 (Hackathon Superteam × CoinGecko × Seeker)
 
-**Estado:** Fase A completada (Fases B–D pendientes de ejecución según [`AGENTS.md`](../../AGENTS.md))  
+**Estado:** Fases A y B completadas (Fases C–D pendientes de ejecución según [`AGENTS.md`](../../AGENTS.md))  
 **Fecha:** 8 dic 2026  
 **Deadline del track:** **15 dic 2026, 23:59 UTC** *(Listing: "Long Tail: Seeker Mobile Apps with CoinGecko Data")*  
 **Documentos relacionados:** [`AGENTS.md`](../../AGENTS.md) · [`DESIGN_SYSTEM.md`](../DESIGN_SYSTEM.md) · [`seeker-app.md`](seeker-app.md) · [`product-v3.md`](product-v3.md) · [`railway-postgres-state.md`](railway-postgres-state.md)  
@@ -86,23 +86,23 @@ El objetivo es pasar de una app visualmente sólida pero con datos fríos y feat
 
 ---
 
-### Fase B — Engine Bot 24/7, Horizontes Rápidos y Auditabilidad en `social` (`api-rs`)
+### Fase B — Engine Bot 24/7, Horizontes Rápidos y Auditabilidad en `social` (`api-rs`) ✅ COMPLETADA
 **Objetivo:** Poblar `Ranks` y `Theses` con historial real verificable (`N > 0`), permitir resoluciones en `15m` y sincronizar calls por wallet.
 
-#### B.1 Engine Bot automático en devnet (`api-rs/src/bin/oracle.rs`, `api-rs/src/oracle.rs`)
-- Agregar un subcomando/loop en `oracle` (único servicio autorizado para montar el keypair devnet, nunca `social` ni `api`) que cada ciclo (ej. cada 30–60 min) tome las principales oportunidades de `GET /screener` (RWAs + Solana), construya los términos canónicos, firme y envíe la tx `Memo` en devnet y la registre en `POST /calls` como un caller más (`engine` / address pública del oráculo).
+#### B.1 Engine Bot automático en devnet (`api-rs/src/bin/oracle.rs`, `api-rs/src/engine_bot.rs`, `api-rs/src/solana.rs`) — ✅
+- [x] Agregar un subcomando/loop en `oracle` (`oracle engine [--once]` y opcionalmente concurrente en `oracle run` cuando hay `ENGINE_BOT=1` o `SOCIAL_BASE_URL`/`ENGINE_SOCIAL_URL`) que cada ciclo tome las principales oportunidades de `GET /screener` (RWAs + Solana), construya los términos canónicos, firme y envíe la tx `Memo` en devnet y la registre en `POST /calls` (`engine` + address pública del oráculo), soportando `ANCHOR_KEYPAIR_JSON` además de `ANCHOR_KEYPAIR`.
 - Resultado esperado: al llegar al 15 dic, el tablero público tendrá `N >= 50` tesis resueltas reales con enlace verificable a Solana Explorer.
 - **Estado de `#18` (`railway-postgres-state.md`):** Mantener el dual-mode Postgres para `record`/`oracle` solo si no bloquea la entrega de `Engine Bot` y `Token Check`; si el tiempo aprieta, priorizar que `oracle` (con su keypair devnet) alimente `social` vía HTTPS contra Railway sin requerir migrar todo `snapshots`/`status` a Postgres. *(Ver Decisión Abierta 1).*
 
-#### B.2 Horizontes `15m | 1h | 4h | 24h`, `Range` con Banda ATR y 1 Firma MWA (`api-rs/src/social.rs`, `resolve.rs`)
-- **Horizontes soportados:** Permitir `horizon: "15m" | "1h" | "4h" | "24h"` (default `1h` para retrocompatibilidad). `check_payload` valida que `expiresAt - at` coincida exactamente con el horizonte elegido (`900s`, `3600s`, `14400s`, `86400s`).
-- **`Range` reemplaza a `Wait` firmable:**
+#### B.2 Horizontes `15m | 1h | 4h | 24h`, `Range` con Banda ATR y 1 Firma MWA (`api-rs/src/social.rs`, `resolve.rs`, `track.rs`) — ✅
+- [x] **Horizontes soportados:** Permitir `horizon: "15m" | "1h" | "4h" | "24h"` (default `1h` para retrocompatibilidad). `check_payload` valida que `expiresAt - at` coincida exactamente con el horizonte elegido (`900s`, `3600s`, `14400s`, `86400s`).
+- [x] **`Range` reemplaza a `Wait` firmable:**
   - Añadir lado `"range"` con banda explícita (`bandPct`, derivada de `ATR_14` del timeframe, piso `0.35%`) incluida en los términos hasheados del Memo.
-  - `resolve::judge`: `"range"` gana (`win`) si `|(at_expiry - sealed) / sealed| <= bandPct`, de lo contrario `loss`. Mantener lectura de `"wait"` solo por compatibilidad con registros históricos.
-- **Reducción de fricción a 1 firma MWA (opcional/recomendada):**
-  - Permitir que `POST /calls` acepte autenticación derivada de la propia transacción devnet (si `nonce` y `exp` forman parte de los términos del Memo firmado por `fee_payer == address`) **o** mantener compatibilidad con el sobre `{address, signature, payload}` actual para tests existentes mientras `mobile` usa el flujo de 1 firma si se habilita.
-- **Consulta por wallet:** Agregar `GET /calls?address=<pubkey>&status=open|resolved|all` (solo lectura, con límite y validación base58) para que `Theses` y `Me` recuperen todas las tesis del usuario desde Postgres sin depender del almacenamiento local MMKV.
-- **Push al resolver tesis:** En `resolve_due()` de `social.rs`, cuando una tesis pasa de abierta a `win`/`loss`, si el `address` tiene `ExpoPushToken` registrado en `social_push_tokens`, enviar push inmediata: `"$NVDA 15m Thesis CONFIRMED · Tap to reveal stamp"`.
+  - `resolve::judge_with_band`: `"range"` gana (`win`) si `|(at_expiry - sealed) / sealed| <= bandPct`, de lo contrario `loss`. Mantener lectura de `"wait"` solo por compatibilidad con registros históricos.
+- [x] **Reducción de fricción a 1 firma MWA:**
+  - Permitir que `POST /calls` acepte autenticación derivada de la propia transacción devnet (`v: 2` con `247macro:v2:<hash>` donde `nonce`, `exp` y parámetros forman parte de los términos del Memo firmado por `fee_payer == address`), manteniendo compatibilidad con el sobre `{address, signature, payload}` (`v: 1`) existente.
+- [x] **Consulta por wallet:** Agregar `GET /calls?address=<pubkey>&status=open|resolved|all` (solo lectura, con límite y validación base58) para que `Theses` y `Me` recuperen todas las tesis del usuario desde Postgres sin depender del almacenamiento local MMKV.
+- [x] **Push al resolver tesis:** En `resolve_due()` de `social.rs`, cuando una tesis pasa de abierta a `win`/`loss`, si el `address` tiene `ExpoPushToken` registrado en `social_push_tokens`, enviar push inmediata (`track::resolved_alert_text`).
 
 ---
 

@@ -27,10 +27,11 @@ impl Keypair {
         bs58::encode(self.pubkey_bytes()).into_string()
     }
 
-    /// Reads a Solana CLI keypair file: a JSON array of 64 bytes (seed + public key).
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let text = fs::read_to_string(path).map_err(|e| format!("no se pudo leer el keypair ({}): {e}", path.display()))?;
-        let bytes: Vec<u8> = serde_json::from_str(&text).map_err(|_| "el keypair no es un arreglo JSON de bytes".to_string())?;
+    /// Parses a Solana keypair JSON array of 64 bytes (seed + public key).
+    /// Never includes secret bytes in error messages.
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        let bytes: Vec<u8> = serde_json::from_str(text)
+            .map_err(|_| "el keypair no es un arreglo JSON de bytes".to_string())?;
         if bytes.len() != 64 {
             return Err("el keypair debe tener 64 bytes".into());
         }
@@ -39,6 +40,12 @@ impl Keypair {
             return Err("el keypair está dañado (la clave pública no coincide)".into());
         }
         Ok(kp)
+    }
+
+    /// Reads a Solana CLI keypair file: a JSON array of 64 bytes (seed + public key).
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = fs::read_to_string(path).map_err(|e| format!("no se pudo leer el keypair ({}): {e}", path.display()))?;
+        Self::from_json(&text)
     }
 
     /// Creates a new keypair file with mode 0600. Refuses to overwrite.
@@ -246,5 +253,21 @@ mod tests {
     #[test]
     fn the_memo_program_id_is_32_bytes() {
         assert!(decode32(MEMO_PROGRAM).is_ok());
+    }
+
+    #[test]
+    fn keypair_from_json_validates_length_and_pubkey() {
+        let kp = Keypair::from_seed([11u8; 32]);
+        let mut bytes = vec![11u8; 32];
+        bytes.extend_from_slice(&kp.pubkey_bytes());
+        let json_text = serde_json::to_string(&bytes).unwrap();
+        let parsed = Keypair::from_json(&json_text).unwrap();
+        assert_eq!(parsed.pubkey(), kp.pubkey());
+
+        assert!(Keypair::from_json("[1,2,3]").is_err());
+        let mut bad_pub = bytes.clone();
+        bad_pub[63] ^= 0xff;
+        assert!(Keypair::from_json(&serde_json::to_string(&bad_pub).unwrap()).is_err());
+        assert!(Keypair::from_json("not-json").is_err());
     }
 }

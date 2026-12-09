@@ -19,7 +19,7 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, DefaultBodyLimit, Path, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
@@ -27,6 +27,7 @@ use axum::{
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use futures::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{canon, cg::Cg, resolve, snapshots, solana};
@@ -35,8 +36,12 @@ const BODY_LIMIT: usize = 4096;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const SKEW_SECS: i64 = 600;
 const AUTH_MAX_SECS: i64 = 900;
-const CALL_TTL_SECS: i64 = 3600;
+const MIN_BAND_PCT: f64 = 0.0035;
+const MAX_BAND_PCT: f64 = 0.50;
+const DEFAULT_CALLS_LIMIT: i64 = 100;
+const MAX_CALLS_LIMIT: i64 = 200;
 const MEMO_PREFIX: &str = "247macro:v1:";
+const MEMO_V2_PREFIX: &str = "247macro:v2:";
 const COMPUTE_BUDGET: &str = "ComputeBudget111111111111111111111111111111";
 const PAYLOAD_KEYS: &[&str] = &[
     "asset",
@@ -50,7 +55,7 @@ const PAYLOAD_KEYS: &[&str] = &[
     "v",
 ];
 
-const CALL_COLUMNS: &str = "id, address, asset, side, price, taken_at, expires_at, tx_signature, memo, kind, result, resolve_price, resolve_proxy, engine_side, engine_result";
+const CALL_COLUMNS: &str = "id, address, asset, side, price, taken_at, expires_at, tx_signature, memo, kind, result, resolve_price, resolve_proxy, engine_side, engine_result, horizon, band_pct";
 
 const PUSH_KEYS: &[&str] = &["asset", "exp", "nonce", "op", "token", "v"];
 
@@ -81,6 +86,9 @@ ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS resolve_price TEXT;\
 ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS resolve_proxy BOOLEAN NOT NULL DEFAULT FALSE;\
 ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS engine_side TEXT;\
 ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS engine_result TEXT;\
+ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS horizon TEXT NOT NULL DEFAULT '1h';\
+ALTER TABLE social_calls ADD COLUMN IF NOT EXISTS band_pct DOUBLE PRECISION;\
+CREATE INDEX IF NOT EXISTS idx_social_calls_address ON social_calls (address, taken_at DESC);\
 CREATE TABLE IF NOT EXISTS social_push_tokens (\
     address TEXT PRIMARY KEY,\
     token TEXT NOT NULL\
@@ -112,6 +120,8 @@ struct Call {
     resolve_proxy: bool,
     engine_side: Option<String>,
     engine_result: Option<String>,
+    horizon: String,
+    band_pct: Option<f64>,
 }
 
 struct Watch {
@@ -181,6 +191,16 @@ trait CallStore: Send + Sync {
         engine_result: Option<&'a str>,
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
     fn resolved<'a>(&'a self) -> BoxFuture<'a, Result<Vec<Call>, StoreError>>;
+    fn by_address<'a>(
+        &'a self,
+        address: &'a str,
+        status: &'a str,
+        limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<Call>, StoreError>>;
+    fn push_token_of<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, StoreError>>;
     fn apply_push<'a>(&'a self, cmd: &'a PushCmd) -> BoxFuture<'a, Result<(), StoreError>>;
     fn follows<'a>(&'a self) -> BoxFuture<'a, Result<Vec<Watch>, StoreError>>;
     fn signal_of<'a>(&'a self, asset: &'a str) -> BoxFuture<'a, Result<Option<String>, StoreError>>;
@@ -210,6 +230,16 @@ trait Quotes: Send + Sync {
         kind: &'a str,
         at_ms: i64,
     ) -> BoxFuture<'a, Option<resolve::Quote>>;
+
+    fn at_horizon<'a>(
+        &'a self,
+        asset: &'a str,
+        kind: &'a str,
+        _horizon: &'a str,
+        at_ms: i64,
+    ) -> BoxFuture<'a, Option<resolve::Quote>> {
+        self.at(asset, kind, at_ms)
+    }
 }
 
 struct CgQuotes {
@@ -227,6 +257,26 @@ impl Quotes for CgQuotes {
             let path = resolve::chart_path(asset, kind)?;
             let body = self.cg.get(&path, Duration::from_secs(30)).await.ok()?;
             resolve::quote_from_chart(kind, body.as_ref(), at_ms)
+        })
+    }
+
+    fn at_horizon<'a>(
+        &'a self,
+        asset: &'a str,
+        kind: &'a str,
+        horizon: &'a str,
+        at_ms: i64,
+    ) -> BoxFuture<'a, Option<resolve::Quote>> {
+        Box::pin(async move {
+            if kind == "rwa"
+                && horizon == "15m"
+                && let Some(fine_path) = resolve::fine_chart_path(asset, kind)
+                && let Ok(body) = self.cg.get(&fine_path, Duration::from_secs(30)).await
+                && let Some(quote) = resolve::quote_from_chart(kind, body.as_ref(), at_ms)
+            {
+                return Some(quote);
+            }
+            self.at(asset, kind, at_ms).await
         })
     }
 }
@@ -300,7 +350,7 @@ impl Social {
             }
             let Some(quote) = self
                 .quotes
-                .at(&call.asset, &call.kind, expires.as_millisecond())
+                .at_horizon(&call.asset, &call.kind, &call.horizon, expires.as_millisecond())
                 .await
             else {
                 continue;
@@ -314,11 +364,10 @@ impl Social {
             let Some(printed) = price_text(&json!(quote.price)) else {
                 continue;
             };
-            let outcome = resolve::judge(&call.side, sealed, quote.price);
-            let engine = call
-                .engine_side
-                .as_deref()
-                .map(|side| resolve::judge(side, sealed, quote.price).as_str());
+            let outcome = resolve::judge_with_band(&call.side, sealed, quote.price, call.band_pct);
+            let engine = call.engine_side.as_deref().map(|side| {
+                resolve::judge_with_band(side, sealed, quote.price, call.band_pct).as_str()
+            });
             if self
                 .store
                 .close(&call.id, outcome.as_str(), &printed, quote.proxy, engine)
@@ -326,6 +375,13 @@ impl Social {
                 .unwrap_or(false)
             {
                 closed += 1;
+                if let Some((title, body)) =
+                    crate::track::resolved_alert_text(&call.asset, &call.horizon, outcome.as_str())
+                    && let Ok(Some(token)) = self.store.push_token_of(&call.address).await
+                    && crate::track::valid_expo_token(&token)
+                {
+                    let _ = self.pusher.send(&token, &title, &body).await;
+                }
             }
         }
         Ok(closed)
@@ -395,7 +451,7 @@ impl Social {
 pub fn router(state: Arc<Social>) -> Router {
     Router::new()
         .route("/health", get(health))
-        .route("/calls", post(create_call))
+        .route("/calls", post(create_call).get(list_calls))
         .route("/calls/{id}", get(get_call))
         .route("/feed", get(get_feed))
         .route("/leaderboard", get(get_leaderboard))
@@ -439,6 +495,53 @@ async fn create_call(
         )
             .into_response(),
         Err(reason) => reject(reason),
+    }
+}
+
+#[derive(Deserialize)]
+struct CallsQuery {
+    address: Option<String>,
+    status: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn list_calls(
+    State(state): State<Arc<Social>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(query): Query<CallsQuery>,
+) -> axum::response::Response {
+    if !allow_ip(&state, peer, &headers) {
+        return reject(Reject::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests.",
+        ));
+    }
+    let Some(address) = query.address.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return reject(Reject::bad("Missing address."));
+    };
+    if decode_len(address, 32).is_err() {
+        return reject(Reject::bad("Invalid address."));
+    }
+    let status = match query.status.as_deref().map(str::trim) {
+        None | Some("") | Some("all") => "all",
+        Some("open") => "open",
+        Some("resolved") => "resolved",
+        Some(_) => return reject(Reject::bad("Invalid status filter.")),
+    };
+    let limit = query
+        .limit
+        .unwrap_or(DEFAULT_CALLS_LIMIT)
+        .clamp(1, MAX_CALLS_LIMIT);
+    match state.store.by_address(address, status, limit).await {
+        Ok(calls) => Json(json!({
+            "calls": calls.iter().map(call_json).collect::<Vec<_>>()
+        }))
+        .into_response(),
+        Err(_) => reject(Reject::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The call service is unavailable.",
+        )),
     }
 }
 
@@ -490,6 +593,8 @@ fn call_json(call: &Call) -> Value {
         "tx": call.tx,
         "memo": call.memo,
         "kind": call.kind,
+        "horizon": call.horizon,
+        "bandPct": call.band_pct,
         "result": call.result.as_deref().map(Value::from).unwrap_or(Value::Null),
         "resolvePrice": resolve_price,
         "resolveProxy": call.resolve_proxy,
@@ -591,16 +696,22 @@ fn positive_number(text: &str) -> Value {
 
 impl Social {
     async fn create(&self, body: &Value) -> Result<Call, Reject> {
-        let (address, signature, payload) = split(body)?;
-        let checked = check_payload(&payload, self.clock())?;
-        verify_wallet(&address, &signature, &payload)?;
+        let (address, signature, payload) = split_call(body)?;
+        let checked = check_payload(&payload, self.clock(), signature.is_none())?;
+        if let Some(sig) = &signature {
+            verify_wallet(&address, sig, &payload)?;
+        }
         if !self.allow(&format!("addr:{address}")) {
             return Err(Reject::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "Too many requests.",
             ));
         }
-        let memo = memo_for(&canon::hash_value(&checked.terms));
+        let memo = if signature.is_some() {
+            memo_for(&canon::hash_value(&checked.terms))
+        } else {
+            memo_v2_for(&canon::hash_value(&checked.terms))
+        };
         let found = self
             .chain
             .lookup(&checked.tx)
@@ -629,6 +740,8 @@ impl Social {
             resolve_proxy: false,
             engine_side: checked.engine,
             engine_result: None,
+            horizon: checked.horizon,
+            band_pct: checked.band_pct,
         };
         self.store
             .insert(&call, &checked.nonce, checked.exp)
@@ -680,6 +793,42 @@ struct Checked {
     exp: i64,
     kind: String,
     engine: Option<String>,
+    horizon: String,
+    band_pct: Option<f64>,
+}
+
+fn split_call(body: &Value) -> Result<(String, Option<String>, Value), Reject> {
+    let obj = body
+        .as_object()
+        .ok_or_else(|| Reject::bad("The payload is not valid."))?;
+    let has_sig = obj.contains_key("signature");
+    let expected = if has_sig { 3 } else { 2 };
+    if obj.len() != expected || !obj.contains_key("address") || !obj.contains_key("payload") {
+        return Err(Reject::bad("The payload is not valid."));
+    }
+    let address = obj["address"]
+        .as_str()
+        .ok_or_else(|| Reject::bad("The payload is not valid."))?;
+    if decode_len(address, 32).is_err() {
+        return Err(Reject::bad("The payload is not valid."));
+    }
+    let signature = if has_sig {
+        let sig = obj["signature"]
+            .as_str()
+            .ok_or_else(|| Reject::bad("The payload is not valid."))?;
+        if decode_len(sig, 64).is_err() {
+            return Err(Reject::bad("The payload is not valid."));
+        }
+        Some(sig.to_string())
+    } else {
+        None
+    };
+    let payload = obj
+        .get("payload")
+        .cloned()
+        .filter(|v| v.is_object())
+        .ok_or_else(|| Reject::bad("The payload is not valid."))?;
+    Ok((address.to_string(), signature, payload))
 }
 
 fn split(body: &Value) -> Result<(String, String, Value), Reject> {
@@ -710,19 +859,39 @@ fn split(body: &Value) -> Result<(String, String, Value), Reject> {
     Ok((address.to_string(), signature.to_string(), payload))
 }
 
-fn check_payload(payload: &Value, now: Timestamp) -> Result<Checked, Reject> {
+pub fn horizon_secs(horizon: &str) -> Option<i64> {
+    match horizon {
+        "15m" => Some(900),
+        "1h" => Some(3600),
+        "4h" => Some(14_400),
+        "24h" => Some(86_400),
+        _ => None,
+    }
+}
+
+fn check_payload(payload: &Value, now: Timestamp, memo_v2: bool) -> Result<Checked, Reject> {
     let obj = payload
         .as_object()
         .ok_or_else(|| Reject::bad("The payload is not valid."))?;
     let has_kind = obj.contains_key("kind");
     let has_engine = obj.contains_key("engine");
-    let expected = PAYLOAD_KEYS.len() + usize::from(has_kind) + usize::from(has_engine);
+    let has_horizon = obj.contains_key("horizon");
+    let has_band = obj.contains_key("bandPct");
+    let expected = PAYLOAD_KEYS.len()
+        + usize::from(has_kind)
+        + usize::from(has_engine)
+        + usize::from(has_horizon)
+        + usize::from(has_band);
     if obj.len() != expected || PAYLOAD_KEYS.iter().any(|key| !obj.contains_key(*key)) {
+        return Err(Reject::bad("The payload is not valid."));
+    }
+    let want_version = if memo_v2 { 2 } else { 1 };
+    if payload["v"].as_i64() != Some(want_version) {
         return Err(Reject::bad("The payload is not valid."));
     }
     let engine = if has_engine {
         match payload["engine"].as_str() {
-            Some(side @ ("long" | "short" | "wait")) => Some(side.to_string()),
+            Some(side @ ("long" | "short" | "range" | "wait")) => Some(side.to_string()),
             _ => return Err(Reject::bad("The payload is not valid.")),
         }
     } else {
@@ -736,9 +905,18 @@ fn check_payload(payload: &Value, now: Timestamp) -> Result<Checked, Reject> {
     } else {
         "crypto".to_string()
     };
-    if payload["v"].as_i64() != Some(1) {
-        return Err(Reject::bad("The payload is not valid."));
-    }
+    let horizon = if has_horizon {
+        let Some(h) = payload["horizon"].as_str() else {
+            return Err(Reject::bad("The payload is not valid."));
+        };
+        if horizon_secs(h).is_none() {
+            return Err(Reject::bad("The payload is not valid."));
+        }
+        h.to_string()
+    } else {
+        "1h".to_string()
+    };
+    let ttl_secs = horizon_secs(&horizon).ok_or_else(|| Reject::bad("The payload is not valid."))?;
     let asset = payload["asset"]
         .as_str()
         .ok_or_else(|| Reject::bad("The payload is not valid."))?;
@@ -748,9 +926,23 @@ fn check_payload(payload: &Value, now: Timestamp) -> Result<Checked, Reject> {
     let side = payload["side"]
         .as_str()
         .ok_or_else(|| Reject::bad("The payload is not valid."))?;
-    if !matches!(side, "long" | "short" | "wait") {
+    if !matches!(side, "long" | "short" | "range") {
         return Err(Reject::bad("The payload is not valid."));
     }
+    let band_pct = if side == "range" {
+        let band = payload
+            .get("bandPct")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| Reject::bad("Range calls require a valid bandPct."))?;
+        if !band.is_finite() || !(MIN_BAND_PCT - 1e-12..=MAX_BAND_PCT).contains(&band) {
+            return Err(Reject::bad("The range bandPct is out of bounds."));
+        }
+        Some(band)
+    } else if has_band {
+        return Err(Reject::bad("The payload is not valid."));
+    } else {
+        None
+    };
     let nonce = payload["nonce"]
         .as_str()
         .ok_or_else(|| Reject::bad("The payload is not valid."))?;
@@ -787,20 +979,30 @@ fn check_payload(payload: &Value, now: Timestamp) -> Result<Checked, Reject> {
         return Err(Reject::bad("The call time is not current."));
     }
     let want = at_ts
-        .checked_add(SignedDuration::from_secs(CALL_TTL_SECS))
+        .checked_add(SignedDuration::from_secs(ttl_secs))
         .map_err(|_| Reject::bad("The payload is not valid."))?;
     if exp_ts != want || snapshots::iso(want) != expires_at {
         return Err(Reject::bad(
-            "The call must expire one hour after it is taken.",
+            "The call expiry does not match the selected horizon.",
         ));
     }
-    let terms = json!({
-        "asset": asset,
-        "at": at,
-        "expiresAt": expires_at,
-        "price": price_value,
-        "side": side,
-    });
+    let terms = if memo_v2 {
+        let mut map = obj.clone();
+        map.remove("tx");
+        map.remove("v");
+        Value::Object(map)
+    } else {
+        let mut map = serde_json::Map::new();
+        map.insert("asset".into(), json!(asset));
+        map.insert("at".into(), json!(at));
+        if let Some(band_val) = obj.get("bandPct") {
+            map.insert("bandPct".into(), band_val.clone());
+        }
+        map.insert("expiresAt".into(), json!(expires_at));
+        map.insert("price".into(), price_value.clone());
+        map.insert("side".into(), json!(side));
+        Value::Object(map)
+    };
     Ok(Checked {
         terms,
         asset: asset.to_string(),
@@ -813,6 +1015,8 @@ fn check_payload(payload: &Value, now: Timestamp) -> Result<Checked, Reject> {
         exp,
         kind,
         engine,
+        horizon,
+        band_pct,
     })
 }
 
@@ -948,6 +1152,10 @@ fn is_id(id: &str) -> bool {
 
 fn memo_for(hash: &str) -> String {
     format!("{MEMO_PREFIX}{hash}")
+}
+
+fn memo_v2_for(hash: &str) -> String {
+    format!("{MEMO_V2_PREFIX}{hash}")
 }
 
 fn new_id() -> String {
@@ -1118,8 +1326,8 @@ impl CallStore for PgStore {
                 }
             })?;
             tx.execute(
-                "INSERT INTO social_calls (id, address, asset, side, price, taken_at, expires_at, tx_signature, memo, kind, result, resolve_price, resolve_proxy, engine_side, engine_result) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
-                &[&call.id, &call.address, &call.asset, &call.side, &call.price, &call.at, &call.expires_at, &call.tx, &call.memo, &call.kind, &call.result, &call.resolve_price, &call.resolve_proxy, &call.engine_side, &call.engine_result],
+                "INSERT INTO social_calls (id, address, asset, side, price, taken_at, expires_at, tx_signature, memo, kind, result, resolve_price, resolve_proxy, engine_side, engine_result, horizon, band_pct) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+                &[&call.id, &call.address, &call.asset, &call.side, &call.price, &call.at, &call.expires_at, &call.tx, &call.memo, &call.kind, &call.result, &call.resolve_price, &call.resolve_proxy, &call.engine_side, &call.engine_result, &call.horizon, &call.band_pct],
             )
             .await
             .map_err(|err| if is_unique(&err) { StoreError::Tx } else { StoreError::Unavailable })?;
@@ -1193,6 +1401,50 @@ impl CallStore for PgStore {
                 .await
                 .map_err(|_| StoreError::Unavailable)?;
             Ok(rows.iter().map(call_from_row).collect())
+        })
+    }
+
+    fn by_address<'a>(
+        &'a self,
+        address: &'a str,
+        status: &'a str,
+        limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<Call>, StoreError>> {
+        Box::pin(async move {
+            let client = self.client.lock().await;
+            let sql = match status {
+                "open" => format!(
+                    "SELECT {CALL_COLUMNS} FROM social_calls WHERE address = $1 AND result IS NULL ORDER BY taken_at DESC LIMIT $2"
+                ),
+                "resolved" => format!(
+                    "SELECT {CALL_COLUMNS} FROM social_calls WHERE address = $1 AND result IS NOT NULL ORDER BY expires_at DESC LIMIT $2"
+                ),
+                _ => format!(
+                    "SELECT {CALL_COLUMNS} FROM social_calls WHERE address = $1 ORDER BY taken_at DESC LIMIT $2"
+                ),
+            };
+            let rows = client
+                .query(&sql, &[&address, &limit])
+                .await
+                .map_err(|_| StoreError::Unavailable)?;
+            Ok(rows.iter().map(call_from_row).collect())
+        })
+    }
+
+    fn push_token_of<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, StoreError>> {
+        Box::pin(async move {
+            let client = self.client.lock().await;
+            let row = client
+                .query_opt(
+                    "SELECT token FROM social_push_tokens WHERE address = $1",
+                    &[&address],
+                )
+                .await
+                .map_err(|_| StoreError::Unavailable)?;
+            Ok(row.map(|r| r.get(0)))
         })
     }
 
@@ -1309,6 +1561,8 @@ fn call_from_row(row: &tokio_postgres::Row) -> Call {
         resolve_proxy: row.get(12),
         engine_side: row.get(13),
         engine_result: row.get(14),
+        horizon: row.get(15),
+        band_pct: row.get(16),
     }
 }
 
@@ -1540,6 +1794,46 @@ mod tests {
                 rows.sort_by(|a, b| b.expires_at.cmp(&a.expires_at));
                 rows.truncate(100);
                 Ok(rows)
+            })
+        }
+
+        fn by_address<'a>(
+            &'a self,
+            address: &'a str,
+            status: &'a str,
+            limit: i64,
+        ) -> BoxFuture<'a, Result<Vec<Call>, StoreError>> {
+            Box::pin(async move {
+                let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let mut rows: Vec<Call> = guard
+                    .calls
+                    .values()
+                    .filter(|call| {
+                        call.address == address
+                            && match status {
+                                "open" => call.result.is_none(),
+                                "resolved" => call.result.is_some(),
+                                _ => true,
+                            }
+                    })
+                    .cloned()
+                    .collect();
+                rows.sort_by(|a, b| match status {
+                    "resolved" => b.expires_at.cmp(&a.expires_at),
+                    _ => b.at.cmp(&a.at),
+                });
+                rows.truncate(limit.max(0) as usize);
+                Ok(rows)
+            })
+        }
+
+        fn push_token_of<'a>(
+            &'a self,
+            address: &'a str,
+        ) -> BoxFuture<'a, Result<Option<String>, StoreError>> {
+            Box::pin(async move {
+                let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                Ok(guard.tokens.get(address).cloned())
             })
         }
 
@@ -1886,7 +2180,7 @@ mod tests {
         let tx = tx_sig(9);
         let body_payload = payload(&tx, "nonce0123456789abcd", fixed_now().as_second() + 300);
         let memo = memo_for(&canon::hash_value(
-            &check_payload(&body_payload, fixed_now()).unwrap().terms,
+            &check_payload(&body_payload, fixed_now(), false).unwrap().terms,
         ));
         let running = serve(social(10, good_script(&address_of(&kp), &memo))).await;
         let (status, created) = post(&running.base, &signed(&kp, &body_payload)).await;
@@ -1942,7 +2236,7 @@ mod tests {
         let first = payload(&tx_sig(4), "sameNonce0123456789", exp);
         let second = payload(&tx_sig(5), "sameNonce0123456789", exp);
         let memo = memo_for(&canon::hash_value(
-            &check_payload(&first, fixed_now()).unwrap().terms,
+            &check_payload(&first, fixed_now(), false).unwrap().terms,
         ));
         let running = serve(social(10, good_script(&address_of(&kp), &memo))).await;
         let (status, _) = post(&running.base, &signed(&kp, &first)).await;
@@ -2013,7 +2307,7 @@ mod tests {
             fixed_now().as_second() + 300,
         );
         let memo = memo_for(&canon::hash_value(
-            &check_payload(&body_payload, fixed_now()).unwrap().terms,
+            &check_payload(&body_payload, fixed_now(), false).unwrap().terms,
         ));
         let mut script = good_script(&address_of(&kp), &memo);
         script.memo_only = false;
@@ -2032,7 +2326,7 @@ mod tests {
         let exp = fixed_now().as_second() + 300;
         let first = payload(&tx_sig(11), "nonce0123456789aaa1", exp);
         let memo = memo_for(&canon::hash_value(
-            &check_payload(&first, fixed_now()).unwrap().terms,
+            &check_payload(&first, fixed_now(), false).unwrap().terms,
         ));
         let running = serve(social(2, good_script(&address_of(&kp), &memo))).await;
         assert_eq!(
@@ -2054,12 +2348,18 @@ mod tests {
     async fn the_wrong_method_and_an_oversized_body_are_rejected() {
         let running = serve(social(10, good_script("nobody", "247macro:v1:unused"))).await;
         let client = reqwest::Client::new();
-        let get_calls = client
+        let put_calls = client
+            .put(format!("{}/calls", running.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put_calls.status(), 405);
+        let get_calls_no_addr = client
             .get(format!("{}/calls", running.base))
             .send()
             .await
             .unwrap();
-        assert_eq!(get_calls.status(), 405);
+        assert_eq!(get_calls_no_addr.status(), 400);
         let post_id = client
             .post(format!("{}/calls/{}", running.base, "ab".repeat(16)))
             .send()
@@ -2081,19 +2381,19 @@ mod tests {
     fn kind_is_crypto_or_rwa_and_stays_out_of_the_memo() {
         let now = fixed_now();
         let mut body = payload(&tx_sig(1), "0123456789abcdef", now.as_second() + 60);
-        let checked = check_payload(&body, now).unwrap();
+        let checked = check_payload(&body, now, false).unwrap();
         assert_eq!(checked.kind, "crypto");
         let hash = canon::hash_value(&checked.terms);
         body["kind"] = json!("rwa");
-        let rwa = check_payload(&body, now).unwrap();
+        let rwa = check_payload(&body, now, false).unwrap();
         assert_eq!(rwa.kind, "rwa");
         assert_eq!(canon::hash_value(&rwa.terms), hash);
         body["engine"] = json!("short");
-        let with_engine = check_payload(&body, now).unwrap();
+        let with_engine = check_payload(&body, now, false).unwrap();
         assert_eq!(with_engine.engine.as_deref(), Some("short"));
         assert_eq!(canon::hash_value(&with_engine.terms), hash);
         body["kind"] = json!("stock");
-        assert!(check_payload(&body, now).is_err());
+        assert!(check_payload(&body, now, false).is_err());
     }
 
     fn paper(id: &str, asset: &str, kind: &str, side: &str, price: &str, expires_at: &str) -> Call {
@@ -2113,6 +2413,8 @@ mod tests {
             resolve_proxy: false,
             engine_side: None,
             engine_result: None,
+            horizon: "1h".into(),
+            band_pct: None,
         }
     }
 
@@ -2448,5 +2750,291 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(get_push.status(), 405);
+    }
+
+    #[test]
+    fn horizons_validate_exact_expiry_and_reject_mismatches() {
+        let now = fixed_now();
+        let exp = now.as_second() + 300;
+        for (horizon, expires_at) in [
+            ("15m", "2026-12-05T18:15:00.000Z"),
+            ("1h", "2026-12-05T19:00:00.000Z"),
+            ("4h", "2026-12-05T22:00:00.000Z"),
+            ("24h", "2026-12-06T18:00:00.000Z"),
+        ] {
+            let body = json!({
+                "v": 1,
+                "nonce": "0123456789abcdef0123456789abcdef",
+                "exp": exp,
+                "asset": "bitcoin",
+                "side": "long",
+                "horizon": horizon,
+                "price": 100.0,
+                "at": "2026-12-05T18:00:00.000Z",
+                "expiresAt": expires_at,
+                "tx": tx_sig(1),
+            });
+            let checked = check_payload(&body, now, false).unwrap();
+            assert_eq!(checked.horizon, horizon);
+        }
+        let wrong_delta = json!({
+            "v": 1,
+            "nonce": "0123456789abcdef0123456789abcdef",
+            "exp": exp,
+            "asset": "bitcoin",
+            "side": "long",
+            "horizon": "15m",
+            "price": 100.0,
+            "at": "2026-12-05T18:00:00.000Z",
+            "expiresAt": "2026-12-05T18:10:00.000Z",
+            "tx": tx_sig(1),
+        });
+        assert!(check_payload(&wrong_delta, now, false).is_err());
+        let bad_horizon = json!({
+            "v": 1,
+            "nonce": "0123456789abcdef0123456789abcdef",
+            "exp": exp,
+            "asset": "bitcoin",
+            "side": "long",
+            "horizon": "30m",
+            "price": 100.0,
+            "at": "2026-12-05T18:00:00.000Z",
+            "expiresAt": "2026-12-05T18:30:00.000Z",
+            "tx": tx_sig(1),
+        });
+        assert!(check_payload(&bad_horizon, now, false).is_err());
+    }
+
+    #[tokio::test]
+    async fn range_calls_hash_band_pct_and_resolve_inside_or_outside_band() {
+        use crate::cg::CgError;
+
+        let kp = wallet();
+        let now = fixed_now();
+        let exp = now.as_second() + 300;
+
+        // "wait" is rejected on new POST /calls.
+        let mut wait_payload = payload(&tx_sig(21), "noncewait0123456789", exp);
+        wait_payload["side"] = json!("wait");
+        assert!(check_payload(&wait_payload, now, false).is_err());
+
+        // "range" without bandPct or below 0.35% is rejected.
+        let mut no_band = payload(&tx_sig(22), "noncenoband01234567", exp);
+        no_band["side"] = json!("range");
+        assert!(check_payload(&no_band, now, false).is_err());
+        no_band["bandPct"] = json!(0.002);
+        assert!(check_payload(&no_band, now, false).is_err());
+
+        // Valid 15m range call with bandPct = 0.008 (0.8%).
+        let range_payload = json!({
+            "v": 1,
+            "nonce": "noncerange0123456789",
+            "exp": exp,
+            "asset": "bitcoin",
+            "side": "range",
+            "bandPct": 0.008,
+            "horizon": "15m",
+            "price": 100.0,
+            "at": "2026-12-05T18:00:00.000Z",
+            "expiresAt": "2026-12-05T18:15:00.000Z",
+            "tx": tx_sig(23),
+        });
+        let checked = check_payload(&range_payload, now, false).unwrap();
+        assert_eq!(checked.band_pct, Some(0.008));
+        assert_eq!(checked.horizon, "15m");
+        assert_eq!(checked.terms["bandPct"], json!(0.008));
+        let memo = memo_for(&canon::hash_value(&checked.terms));
+
+        let expiry = "2026-12-05T18:15:00.000Z";
+        let at_ms = expiry.parse::<Timestamp>().unwrap().as_millisecond();
+        let resolve_now = "2026-12-05T18:20:00Z".parse::<Timestamp>().unwrap();
+        let mut responses: HashMap<String, Result<Arc<Value>, CgError>> = HashMap::new();
+        responses.insert(
+            resolve::chart_path("bitcoin", "crypto").unwrap(),
+            Ok(Arc::new(json!({ "prices": [[at_ms, 100.5]] }))),
+        );
+        responses.insert(
+            resolve::chart_path("solana", "crypto").unwrap(),
+            Ok(Arc::new(json!({ "prices": [[at_ms, 102.0]] }))),
+        );
+        let state = Arc::new(Social {
+            store: Arc::new(MemoryStore::default()),
+            chain: Arc::new(ScriptChain {
+                inner: Mutex::new(good_script(&address_of(&kp), &memo)),
+            }),
+            quotes: Arc::new(CgQuotes {
+                cg: Cg::replay(responses, at_ms, "https://pro-api.coingecko.com/api/v3"),
+            }),
+            signals: Arc::new(QuietSignals),
+            pusher: Arc::new(QuietPush),
+            limiter: Mutex::new(Limiter::new()),
+            now: Arc::new(move || now),
+            max_hits: 10,
+        });
+        let running = serve(state.clone()).await;
+        let (status, created) = post(&running.base, &signed(&kp, &range_payload)).await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        assert_eq!(created["call"]["horizon"], "15m");
+        assert_eq!(created["call"]["bandPct"], json!(0.008));
+
+        let mut sol_range = paper("solrange000000000000000000000001", "solana", "crypto", "range", "100", expiry);
+        sol_range.horizon = "15m".into();
+        sol_range.band_pct = Some(0.008);
+        state.store.insert(&sol_range, "noncesolrange00001", 1).await.unwrap();
+
+        // Advance clock by recreating social or resolving directly against store with resolve_now:
+        let resolver = Social {
+            store: state.store.clone(),
+            chain: state.chain.clone(),
+            quotes: state.quotes.clone(),
+            signals: state.signals.clone(),
+            pusher: state.pusher.clone(),
+            limiter: Mutex::new(Limiter::new()),
+            now: Arc::new(move || resolve_now),
+            max_hits: 10,
+        };
+        assert_eq!(resolver.resolve_due().await.unwrap(), 2);
+        let btc_id = created["call"]["id"].as_str().unwrap();
+        assert_eq!(state.store.get(btc_id).await.unwrap().unwrap().result.as_deref(), Some("win"));
+        assert_eq!(state.store.get("solrange000000000000000000000001").await.unwrap().unwrap().result.as_deref(), Some("loss"));
+    }
+
+    #[tokio::test]
+    async fn memo_v2_accepts_one_signature_and_rejects_tampered_fields() {
+        let kp = wallet();
+        let now = fixed_now();
+        let exp = now.as_second() + 300;
+        let payload_v2 = json!({
+            "v": 2,
+            "nonce": "noncev2memoonly01234",
+            "exp": exp,
+            "asset": "bitcoin",
+            "side": "range",
+            "bandPct": 0.01,
+            "horizon": "15m",
+            "kind": "crypto",
+            "engine": "wait",
+            "price": 100.0,
+            "at": "2026-12-05T18:00:00.000Z",
+            "expiresAt": "2026-12-05T18:15:00.000Z",
+            "tx": tx_sig(31),
+        });
+        let checked = check_payload(&payload_v2, now, true).unwrap();
+        let memo = memo_v2_for(&canon::hash_value(&checked.terms));
+        let running = serve(social(10, good_script(&address_of(&kp), &memo))).await;
+        let body = json!({
+            "address": address_of(&kp),
+            "payload": payload_v2,
+        });
+        let (status, created) = post(&running.base, &body).await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        assert_eq!(created["call"]["memo"], memo);
+        assert_eq!(created["call"]["horizon"], "15m");
+        assert_eq!(created["call"]["bandPct"], json!(0.01));
+
+        // Tampering with kind after Memo hash fails verification.
+        let mut tampered = body.clone();
+        tampered["payload"]["kind"] = json!("rwa");
+        tampered["payload"]["nonce"] = json!("noncev2memotampered1");
+        tampered["payload"]["tx"] = json!(tx_sig(32));
+        let (status, err) = post(&running.base, &tampered).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(err["message"], "The memo hash does not match this call.");
+    }
+
+    #[tokio::test]
+    async fn get_calls_by_address_filters_and_validates_base58() {
+        let kp = wallet();
+        let other = SigningKey::from_bytes(&[9u8; 32]);
+        let state = social(20, good_script("nobody", "247macro:v1:unused"));
+        let mut open_call = paper("11111111111111111111111111111111", "bitcoin", "crypto", "long", "100", "2026-12-05T19:00:00.000Z");
+        open_call.address = address_of(&kp);
+        let mut closed_call = paper("22222222222222222222222222222222", "solana", "crypto", "short", "200", "2026-12-05T18:15:00.000Z");
+        closed_call.address = address_of(&kp);
+        closed_call.result = Some("win".into());
+        let mut other_call = paper("33333333333333333333333333333333", "bitcoin", "crypto", "long", "100", "2026-12-05T19:00:00.000Z");
+        other_call.address = address_of(&other);
+
+        state.store.insert(&open_call, "noncebyaddr00000001", 1).await.unwrap();
+        state.store.insert(&closed_call, "noncebyaddr00000002", 1).await.unwrap();
+        state.store.insert(&other_call, "noncebyaddr00000003", 1).await.unwrap();
+
+        let running = serve(state).await;
+        let client = reqwest::Client::new();
+
+        let bad = client.get(format!("{}/calls?address=not-base58!", running.base)).send().await.unwrap();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let bad_status = client.get(format!("{}/calls?address={}&status=bogus", running.base, address_of(&kp))).send().await.unwrap();
+        assert_eq!(bad_status.status(), StatusCode::BAD_REQUEST);
+
+        let all: Value = client.get(format!("{}/calls?address={}", running.base, address_of(&kp))).send().await.unwrap().json().await.unwrap();
+        assert_eq!(all["calls"].as_array().unwrap().len(), 2);
+
+        let open: Value = client.get(format!("{}/calls?address={}&status=open", running.base, address_of(&kp))).send().await.unwrap().json().await.unwrap();
+        assert_eq!(open["calls"].as_array().unwrap().len(), 1);
+        assert_eq!(open["calls"][0]["id"], "11111111111111111111111111111111");
+
+        let resolved: Value = client.get(format!("{}/calls?address={}&status=resolved", running.base, address_of(&kp))).send().await.unwrap().json().await.unwrap();
+        assert_eq!(resolved["calls"].as_array().unwrap().len(), 1);
+        assert_eq!(resolved["calls"][0]["id"], "22222222222222222222222222222222");
+    }
+
+    #[tokio::test]
+    async fn resolve_due_pushes_notification_on_win_and_loss() {
+        use crate::cg::CgError;
+
+        let kp = wallet();
+        let addr = address_of(&kp);
+        let exp = fixed_now().as_second() + 300;
+        let expiry = "2026-12-05T18:15:00.000Z";
+        let at_ms = expiry.parse::<Timestamp>().unwrap().as_millisecond();
+        let resolve_now = "2026-12-05T18:20:00Z".parse::<Timestamp>().unwrap();
+
+        let mut responses: HashMap<String, Result<Arc<Value>, CgError>> = HashMap::new();
+        responses.insert(
+            resolve::fine_chart_path("nvidia-2", "rwa").unwrap(),
+            Ok(Arc::new(json!({ "tokenized_prices": [[at_ms, 110.0]] }))),
+        );
+        let pushes = Arc::new(RecordingPush {
+            sent: Mutex::new(Vec::new()),
+        });
+        let store = Arc::new(MemoryStore::default());
+        store
+            .apply_push(&PushCmd {
+                address: addr.clone(),
+                nonce: "nonceregtoken000001".into(),
+                exp,
+                op: "register".into(),
+                asset: String::new(),
+                token: "ExponentPushToken[abcdefgh]".into(),
+            })
+            .await
+            .unwrap();
+        let mut rwa_call = paper("44444444444444444444444444444444", "nvidia-2", "rwa", "long", "100", expiry);
+        rwa_call.address = addr;
+        rwa_call.horizon = "15m".into();
+        store.insert(&rwa_call, "noncerwapush0000001", 1).await.unwrap();
+
+        let state = Social {
+            store,
+            chain: Arc::new(ScriptChain {
+                inner: Mutex::new(good_script("unused", "247macro:v1:unused")),
+            }),
+            quotes: Arc::new(CgQuotes {
+                cg: Cg::replay(responses, at_ms, "https://pro-api.coingecko.com/api/v3"),
+            }),
+            signals: Arc::new(QuietSignals),
+            pusher: pushes.clone(),
+            limiter: Mutex::new(Limiter::new()),
+            now: Arc::new(move || resolve_now),
+            max_hits: 10,
+        };
+        assert_eq!(state.resolve_due().await.unwrap(), 1);
+        let sent = pushes.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].1.contains("nvidia-2"));
+        assert!(sent[0].1.contains("15m"));
+        assert!(sent[0].1.contains("CONFIRMED"));
+        assert!(sent[0].1.contains("Tap to reveal stamp"));
     }
 }

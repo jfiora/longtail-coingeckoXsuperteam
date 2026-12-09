@@ -32,6 +32,21 @@ pub fn alert_text(asset: &str, side: &str) -> Option<(String, String)> {
     Some((title, body))
 }
 
+/// Title and body for a thesis resolution push. Only `win` and `loss` emit a push.
+pub fn resolved_alert_text(asset: &str, horizon: &str, result: &str) -> Option<(String, String)> {
+    let verdict = match result {
+        "win" => "CONFIRMED",
+        "loss" => "MISSED",
+        _ => return None,
+    };
+    if asset.is_empty() || asset.len() > 80 || horizon.is_empty() || horizon.len() > 16 {
+        return None;
+    }
+    let title = format!("{asset} {horizon} Thesis {verdict}");
+    let body = format!("{asset} {horizon} Thesis {verdict} · Tap to reveal stamp");
+    Some((title, body))
+}
+
 pub fn valid_expo_token(token: &str) -> bool {
     let Some(rest) = token
         .strip_prefix("ExponentPushToken[")
@@ -197,5 +212,17 @@ mod tests {
         assert_eq!(auditors[0]["hitRate"], json!(0.5));
         assert_eq!(auditors[1]["n"], 1);
         assert!(auditors.iter().all(|row| row.get("hitRate").is_some() && row["n"].as_u64().unwrap() > 0));
+    }
+
+    #[test]
+    fn resolved_alert_copy_handles_win_loss_and_skips_flat() {
+        let (title, body) = resolved_alert_text("nvidia-2", "15m", "win").unwrap();
+        assert!(title.contains("nvidia-2"));
+        assert!(body.contains("15m"));
+        assert!(body.contains("CONFIRMED"));
+        assert!(body.contains("Tap to reveal stamp"));
+        let (_, loss_body) = resolved_alert_text("bitcoin", "1h", "loss").unwrap();
+        assert!(loss_body.contains("MISSED"));
+        assert!(resolved_alert_text("bitcoin", "1h", "flat").is_none());
     }
 }

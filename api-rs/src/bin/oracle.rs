@@ -1,23 +1,27 @@
-//! Weekend Oracle service. Devnet only.
+//! Weekend Oracle & Engine Bot service. Devnet only.
 //!   oracle                 run: commit at 09:25 ET, resolve after 10:00 ET, on the first trading day after a weekend
+//!                          (+ Engine Bot loop when ENGINE_BOT=1 or ENGINE_SOCIAL_URL / SOCIAL_BASE_URL is set)
+//!   oracle engine [--once] run only the Engine Bot loop against GET /screener -> devnet Memo -> POST /calls
 //!   oracle simulate [--day YYYY-MM-DD]
 //!                          dry run against recorded snapshots: builds commit and resolve, sends and writes nothing
 //!   oracle verify          recompute every commit and resolve in data/anchors.json from the chain
-//! The keypair path comes from ANCHOR_KEYPAIR; the secret is never printed.
+//! The keypair comes from ANCHOR_KEYPAIR_JSON (env) or ANCHOR_KEYPAIR (file); the secret is never printed.
 use std::{path::PathBuf, time::Duration};
 
 use jiff::Timestamp;
 use longtail_api::{
     anchors,
+    engine_bot::{self, EngineConfig},
     env,
     oracle::{self, Chain, DiskSnaps, Oracle, Sender, Snaps, OPEN_LOOKAHEAD_MS, PREDICTION_LOOKBACK_MS},
     session::{et_instant, et_parts, is_trading_day},
+    social,
     solana::{Keypair, Rpc, DEVNET_RPC},
 };
 
 fn rpc() -> Rpc {
     let url = env::var("ANCHOR_RPC").unwrap_or_else(|| DEVNET_RPC.to_string());
-    if !url.contains("devnet") {
+    if social::assert_devnet_rpc(&url).is_err() {
         eprintln!("solo devnet: ANCHOR_RPC debe apuntar a un RPC de devnet");
         std::process::exit(2);
     }
@@ -28,13 +32,68 @@ fn keypair_path() -> PathBuf {
     env::var("ANCHOR_KEYPAIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env::var("HOME").unwrap_or_else(|| ".".into())).join("dev/env/longtail/devnet-keypair.json"))
 }
 
+fn load_keypair() -> Result<Keypair, String> {
+    if let Some(raw) = env::var("ANCHOR_KEYPAIR_JSON") {
+        return Keypair::from_json(&raw);
+    }
+    Keypair::load(&keypair_path())
+}
+
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
+fn engine_enabled_in_run() -> bool {
+    matches!(env::var("ENGINE_BOT").as_deref(), Some("1" | "true" | "TRUE"))
+        || env::var("ENGINE_SOCIAL_URL").is_some()
+        || env::var("SOCIAL_BASE_URL").is_some()
+}
+
+async fn run_engine_loop(kp: Keypair, cfg: EngineConfig) {
+    let rpc = rpc();
+    println!(
+        "engine-bot running on devnet, payer {}, horizon {}, interval {}s",
+        kp.pubkey(),
+        cfg.horizon,
+        cfg.interval_secs
+    );
+    loop {
+        match engine_bot::run_cycle(&kp, &rpc, &cfg).await {
+            Ok(n) => println!("engine-bot: cycle finished (sealed {n})"),
+            Err(e) => eprintln!("engine-bot: cycle error: {e}"),
+        }
+        tokio::time::sleep(Duration::from_secs(cfg.interval_secs)).await;
+    }
+}
+
+async fn engine_cmd(args: &[String]) -> Result<(), String> {
+    let kp = load_keypair()?;
+    let cfg = EngineConfig::from_env()?;
+    if args.iter().any(|a| a == "--once") {
+        let rpc = rpc();
+        let n = engine_bot::run_cycle(&kp, &rpc, &cfg).await?;
+        println!("engine-bot: cycle finished (sealed {n})");
+        return Ok(());
+    }
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(|e| e.to_string())?;
+    tokio::select! {
+        _ = run_engine_loop(kp, cfg) => Ok(()),
+        _ = term.recv() => Ok(()),
+        _ = tokio::signal::ctrl_c() => Ok(()),
+    }
+}
+
 async fn run() -> Result<(), String> {
-    let kp = Keypair::load(&keypair_path())?;
+    let kp = load_keypair()?;
     let payer = kp.pubkey();
+    if engine_enabled_in_run() {
+        let bot_kp = load_keypair()?;
+        let cfg = EngineConfig::from_env()?;
+        tokio::spawn(async move {
+            run_engine_loop(bot_kp, cfg).await;
+        });
+    }
     let mut o = Oracle::new(Sender::Live { kp: Box::new(kp), rpc: rpc() }, oracle::load_weeks(), anchors::load(), Some(payer));
     println!("oracle running on devnet, payer {}", o.payer.as_deref().unwrap_or(""));
     o.save().map_err(|e| e.to_string())?;
@@ -137,9 +196,10 @@ async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         None | Some("run") => run().await,
+        Some("engine") => engine_cmd(&args).await,
         Some("simulate") => simulate(&args).await,
         Some("verify") => verify().await,
-        _ => Err("uso: oracle [run] | simulate [--day YYYY-MM-DD] | verify".into()),
+        _ => Err("uso: oracle [run] | engine [--once] | simulate [--day YYYY-MM-DD] | verify".into()),
     };
     if let Err(e) = result {
         eprintln!("error: {e}");
