@@ -39,7 +39,27 @@ pub struct Quote {
 
 /// Long wins when the expiry price is above the sealed price, loses when it is
 /// below, and is flat when the two are equal. Short is the mirror. Wait is flat.
-pub fn judge(side: &str, sealed: f64, at_expiry: f64) -> Outcome {
+/// Range wins when `|(at_expiry - sealed) / sealed| <= band_pct`, else loses.
+pub fn judge_with_band(
+    side: &str,
+    sealed: f64,
+    at_expiry: f64,
+    band_pct: Option<f64>,
+) -> Outcome {
+    if side == "range" {
+        let Some(band) = band_pct.filter(|b| b.is_finite() && *b > 0.0) else {
+            return Outcome::Flat;
+        };
+        if !sealed.is_finite() || sealed <= 0.0 || !at_expiry.is_finite() || at_expiry <= 0.0 {
+            return Outcome::Flat;
+        }
+        let move_pct = ((at_expiry - sealed) / sealed).abs();
+        return if move_pct <= band + 1e-12 {
+            Outcome::Win
+        } else {
+            Outcome::Loss
+        };
+    }
     if side == "wait" || sealed == at_expiry {
         return Outcome::Flat;
     }
@@ -51,12 +71,28 @@ pub fn judge(side: &str, sealed: f64, at_expiry: f64) -> Outcome {
     }
 }
 
+pub fn judge(side: &str, sealed: f64, at_expiry: f64) -> Outcome {
+    judge_with_band(side, sealed, at_expiry, None)
+}
+
 pub fn chart_path(asset: &str, kind: &str) -> Option<String> {
     if !safe_asset(asset) {
         return None;
     }
     Some(if kind == "rwa" {
         format!("/rwas/{asset}/market_chart?days=1&interval=hourly")
+    } else {
+        format!("/coins/{asset}/market_chart?vs_currency=usd&days=1")
+    })
+}
+
+/// Sub-hourly CoinGecko series for short-horizon (e.g. 15m) resolution on RWAs.
+pub fn fine_chart_path(asset: &str, kind: &str) -> Option<String> {
+    if !safe_asset(asset) {
+        return None;
+    }
+    Some(if kind == "rwa" {
+        format!("/rwas/{asset}/market_chart?days=1")
     } else {
         format!("/coins/{asset}/market_chart?vs_currency=usd&days=1")
     })
@@ -192,6 +228,20 @@ mod tests {
             chart_path("nvidia-2", "rwa").as_deref(),
             Some("/rwas/nvidia-2/market_chart?days=1&interval=hourly")
         );
+        assert_eq!(
+            fine_chart_path("nvidia-2", "rwa").as_deref(),
+            Some("/rwas/nvidia-2/market_chart?days=1")
+        );
         assert!(chart_path("nope/../x", "crypto").is_none());
+    }
+
+    #[test]
+    fn range_wins_inside_band_and_loses_outside() {
+        assert_eq!(judge_with_band("range", 100.0, 100.0, Some(0.008)), Outcome::Win);
+        assert_eq!(judge_with_band("range", 100.0, 100.8, Some(0.008)), Outcome::Win);
+        assert_eq!(judge_with_band("range", 100.0, 99.2, Some(0.008)), Outcome::Win);
+        assert_eq!(judge_with_band("range", 100.0, 100.81, Some(0.008)), Outcome::Loss);
+        assert_eq!(judge_with_band("range", 100.0, 99.19, Some(0.008)), Outcome::Loss);
+        assert_eq!(judge_with_band("range", 100.0, 100.2, None), Outcome::Flat);
     }
 }
