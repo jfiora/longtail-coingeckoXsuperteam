@@ -47,9 +47,12 @@ export function liquidityText(row: Pick<ScreenerRow, 'liquidityUsd'>): string {
   return reserveUsd(row.liquidityUsd)
 }
 
-export function sourceLabel(source: RowSource | 'coingecko-onchain' | 'coingecko-spot'): string {
+export function sourceLabel(
+  source: RowSource | 'coingecko-onchain' | 'coingecko-spot' | 'coingecko-rwa-proxy',
+): string {
   if (source === 'coingecko-onchain') return 'Solana DEX pool (on-chain)'
   if (source === 'coingecko-spot') return 'CoinGecko global spot OHLC (proxy, not a Solana pool)'
+  if (source === 'coingecko-rwa-proxy') return 'CoinGecko RWA tokenized chart (proxy, not a Solana pool)'
   return 'No tape available'
 }
 

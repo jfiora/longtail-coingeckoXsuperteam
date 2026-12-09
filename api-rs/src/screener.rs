@@ -74,6 +74,7 @@ pub struct ScreenerRow {
     pub gap_pct: Option<f64>,
     pub change_24h: Option<f64>,
     pub side: Option<&'static str>,
+    pub lean: &'static str,
     pub verdict: &'static str,
     pub conviction_label: &'static str,
     pub tape_score: u32,
@@ -82,6 +83,7 @@ pub struct ScreenerRow {
     pub factors: Factors,
     pub entry: Option<f64>,
     pub level: Option<f64>,
+    pub atr: Option<f64>,
     pub liquidity_usd: Option<f64>,
     pub volume_24h: Option<f64>,
     pub market_cap: Option<f64>,
@@ -192,39 +194,57 @@ async fn score_rwa_row(cg: &Cg, asset: &SessionAsset, insight_counts: &HashMap<S
         .unwrap_or(0)
         + insight_counts.get(&asset.id).copied().unwrap_or(0);
 
-    let (source, tape_side, tape_score, guardrail_active, factors, entry, level, risk) = match &asset.tape {
+    let (source, tape_side, lean, tape_score, guardrail_active, factors, entry, level, atr, risk, has_reading) = match &asset.tape {
         Some(card) => (
-            "coingecko-onchain",
+            card.source.unwrap_or("coingecko-onchain"),
             card.side,
+            card.lean,
             card.score,
             card.side.is_none(),
             card.factors,
             card.entry,
             card.level,
+            card.atr,
             card.risk.clone(),
+            card.score > 0 || card.side.is_some(),
         ),
         None => (
             "unavailable",
             None,
+            "neutral",
             0,
             true,
             Factors::default(),
             None,
             None,
+            None,
             "No Solana pool tape available.".to_string(),
+            false,
         ),
     };
 
-    let context_score = rwa_context_score(asset.gap, asset.parity_span, asset.pool.reserve_usd, tape_side);
-    let sentiment_score = catalyst_sentiment_score(news_index, insight_hits, tape_side);
-    let conviction = compute_conviction(ConvictionInput {
-        tape_side,
-        tape_score,
-        guardrail_active,
-        is_rwa: true,
-        context_score,
-        sentiment_score,
-    });
+    let conviction = if has_reading {
+        let align_side = tape_side.or((lean != "neutral").then_some(lean));
+        let context_score = rwa_context_score(asset.gap, asset.parity_span, asset.pool.reserve_usd, align_side);
+        let sentiment_score = catalyst_sentiment_score(news_index, insight_hits, align_side);
+        compute_conviction(ConvictionInput {
+            tape_side,
+            tape_score,
+            guardrail_active,
+            is_rwa: true,
+            context_score,
+            sentiment_score,
+        })
+    } else {
+        ConvictionSummary {
+            score: 0,
+            side: None,
+            label: "Neutral / Wait",
+            tape_component: 0,
+            context_component: 0,
+            sentiment_component: 0,
+        }
+    };
 
     ScreenerRow {
         id: asset.id.clone(),
@@ -242,14 +262,16 @@ async fn score_rwa_row(cg: &Cg, asset: &SessionAsset, insight_counts: &HashMap<S
         gap_pct: asset.gap,
         change_24h: None,
         side: conviction.side,
+        lean,
         verdict: verdict_word(conviction.side),
         conviction_label: conviction.label,
         tape_score,
-        conviction_score: if guardrail_active { 0 } else { conviction.score },
+        conviction_score: if has_reading { conviction.score } else { 0 },
         conviction,
         factors,
         entry,
         level,
+        atr,
         liquidity_usd: asset.pool.reserve_usd,
         volume_24h: None,
         market_cap: None,
@@ -269,18 +291,32 @@ async fn score_crypto_row(cg: &Cg, coin: &CoinChoice, insight_counts: &HashMap<S
     match tape_res {
         Ok(tape) => {
             let tape_side = tape.reading.side;
+            let lean = tape.reading.lean;
             let tape_score = tape.reading.score;
             let guardrail_active = tape_side.is_none();
-            let context_score = crypto_context_score(coin.volume_24h, coin.market_cap, coin.change_24h, None, tape_side);
-            let sentiment_score = catalyst_sentiment_score(news.mood.index, insight_hits, tape_side);
-            let conviction = compute_conviction(ConvictionInput {
-                tape_side,
-                tape_score,
-                guardrail_active,
-                is_rwa: false,
-                context_score,
-                sentiment_score,
-            });
+            let has_reading = tape_score > 0 || tape_side.is_some();
+            let conviction = if has_reading {
+                let align_side = tape_side.or((lean != "neutral").then_some(lean));
+                let context_score = crypto_context_score(coin.volume_24h, coin.market_cap, coin.change_24h, None, align_side);
+                let sentiment_score = catalyst_sentiment_score(news.mood.index, insight_hits, align_side);
+                compute_conviction(ConvictionInput {
+                    tape_side,
+                    tape_score,
+                    guardrail_active,
+                    is_rwa: false,
+                    context_score,
+                    sentiment_score,
+                })
+            } else {
+                ConvictionSummary {
+                    score: 0,
+                    side: None,
+                    label: "Neutral / Wait",
+                    tape_component: 0,
+                    context_component: 0,
+                    sentiment_component: 0,
+                }
+            };
             let pool_address = (!tape.address.is_empty()).then_some(tape.address);
             let row = ScreenerRow {
                 id: coin.id.clone(),
@@ -298,14 +334,16 @@ async fn score_crypto_row(cg: &Cg, coin: &CoinChoice, insight_counts: &HashMap<S
                 gap_pct: None,
                 change_24h: coin.change_24h.or(coin.change),
                 side: conviction.side,
+                lean,
                 verdict: verdict_word(conviction.side),
                 conviction_label: conviction.label,
                 tape_score,
-                conviction_score: if guardrail_active { 0 } else { conviction.score },
+                conviction_score: if has_reading { conviction.score } else { 0 },
                 conviction,
                 factors: tape.reading.factors,
                 entry: tape.reading.entry,
                 level: tape.reading.level,
+                atr: tape.reading.atr,
                 liquidity_usd: coin.volume_24h,
                 volume_24h: coin.volume_24h,
                 market_cap: coin.market_cap,
@@ -314,14 +352,14 @@ async fn score_crypto_row(cg: &Cg, coin: &CoinChoice, insight_counts: &HashMap<S
             (row, false)
         }
         Err(err) => {
-            let conviction = compute_conviction(ConvictionInput {
-                tape_side: None,
-                tape_score: 0,
-                guardrail_active: true,
-                is_rwa: false,
-                context_score: 0,
-                sentiment_score: 50,
-            });
+            let conviction = ConvictionSummary {
+                score: 0,
+                side: None,
+                label: "Neutral / Wait",
+                tape_component: 0,
+                context_component: 0,
+                sentiment_component: 0,
+            };
             let row = ScreenerRow {
                 id: coin.id.clone(),
                 ticker: coin.ticker.clone(),
@@ -338,6 +376,7 @@ async fn score_crypto_row(cg: &Cg, coin: &CoinChoice, insight_counts: &HashMap<S
                 gap_pct: None,
                 change_24h: coin.change_24h.or(coin.change),
                 side: None,
+                lean: "neutral",
                 verdict: "Wait",
                 conviction_label: conviction.label,
                 tape_score: 0,
@@ -346,6 +385,7 @@ async fn score_crypto_row(cg: &Cg, coin: &CoinChoice, insight_counts: &HashMap<S
                 factors: Factors::default(),
                 entry: None,
                 level: None,
+                atr: None,
                 liquidity_usd: coin.volume_24h,
                 volume_24h: coin.volume_24h,
                 market_cap: coin.market_cap,
@@ -592,5 +632,47 @@ mod tests {
         assert!(!setups.is_empty());
         assert!(setups.iter().all(|s| s["convictionScore"].as_u64().unwrap() >= 70 || s["tapeScore"].as_u64().unwrap() >= 70));
         assert!(setups.iter().all(|s| s["id"] != "broken-coin"));
+    }
+
+    #[tokio::test]
+    async fn range_or_low_margin_preserves_continuous_conviction_score_and_exposes_lean_and_atr() {
+        let now_ms = et_instant(2026, 12, 5, 12, 0);
+        let day = 86_400;
+        let start_sec = now_ms / 1000 - 25 * day;
+
+        let mut choppy_ohlc = Vec::new();
+        for i in 0..22 {
+            let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let o = 100.0 - dir * 0.5;
+            let c = 100.0 + dir * 0.5;
+            choppy_ohlc.push(json!([(start_sec + i * day) * 1000, o, 102.0, 98.0, c]));
+        }
+
+        let mut r = HashMap::new();
+        r.insert("/rwas/markets?order=volume_desc&per_page=50&page=1&sparkline=false".into(), ok(json!([])));
+        r.insert("/coins/markets?vs_currency=usd&category=solana-ecosystem&order=volume_desc&per_page=80&sparkline=false".into(), ok(json!([])));
+        r.insert(
+            "/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=60&sparkline=false".into(),
+            ok(json!([
+                {"id": "ethereum", "symbol": "eth", "name": "Ethereum", "current_price": 3000.0, "market_cap": 3.5e11, "total_volume": 20e9, "price_change_percentage_24h": 0.4},
+            ])),
+        );
+        r.insert(
+            "/coins/ethereum?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false&sparkline=false".into(),
+            ok(json!({"id": "ethereum", "platforms": {}})),
+        );
+        r.insert("/coins/ethereum/ohlc?vs_currency=usd&days=180".into(), ok(Value::Array(choppy_ohlc)));
+        r.insert("/coins/ethereum/market_chart?vs_currency=usd&days=90&interval=daily".into(), ok(spot_vols(start_sec)));
+
+        let cg = Cg::replay(r, now_ms, ORIGIN);
+        let res = build_screener(&cg, Universe::All).await.expect("screener succeeds");
+        assert_eq!(res.rows.len(), 1);
+        let row = &res.rows[0];
+        assert_eq!(row.side, None);
+        assert_eq!(row.verdict, "Wait");
+        assert!(row.tape_score > 0, "expected continuous tapeScore > 0");
+        assert!(row.conviction_score > 0, "expected continuous convictionScore > 0, got 0");
+        assert!(row.atr.is_some_and(|a| a > 0.0));
+        assert!(matches!(row.lean, "long" | "short" | "neutral"));
     }
 }
