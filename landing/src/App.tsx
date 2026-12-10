@@ -1,10 +1,11 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
+import { SiteFooter, SiteNav } from "./Chrome";
 import { Hero } from "./Hero";
 import { gsap, MOTION_OK, ScrollTrigger, useGSAP } from "./motion";
 import { Perps } from "./Perps";
 import { product } from "./product";
 import { Scoreboard } from "./Scoreboard";
-import { Badge, DataTable, Footer, Logo, Nav, Panel, Section, Steps } from "./ui/ui";
+import { Badge, DataTable, Panel, Section, Steps } from "./ui/ui";
 
 // Tickers of the tokenized assets the oracle tracks. Symbols only: no hardcoded prices.
 const tickers = ["TSLA", "NVDA", "MSTR", "COIN", "SPCX", "SOXL", "KORU", "XAU", "ANT"];
@@ -38,14 +39,14 @@ export function App() {
     });
   }, { scope: ref });
 
-  const logo = <Logo name={product.name} />;
+  // Links like /#gap from other pages: the section did not exist yet when the browser tried to jump to it.
+  useEffect(() => {
+    if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: "instant" });
+  }, []);
+
   return (
     <div ref={ref}>
-      <Nav
-        logo={logo}
-        links={[{ label: "How it works", href: "#how" }, { label: "Perps", href: "#perps" }, { label: "Weekend gap", href: "#gap" }, { label: "Oracle", href: "#oracle" }]}
-        cta={{ label: "Follow on X", href: product.x[0].href }}
-      />
+      <SiteNav />
       <main>
         <Hero />
 
@@ -105,12 +106,7 @@ export function App() {
           </div>
         </Section>
       </main>
-      <Footer
-        logo={logo}
-        tagline="Weekend recap of tokenized stocks on Solana while Wall Street is closed. Paper trading only, not financial advice."
-        links={product.x.map((x) => ({ label: x.handle, href: x.href }))}
-        legal={<>Built for the Long Tail hackathon (CoinGecko API × Superteam) by @fi0rdi and @enltddd. Prices from CoinGecko. Runs on Solana devnet.</>}
-      />
+      <SiteFooter />
     </div>
   );
 }

@@ -39,11 +39,11 @@ export function Logo({ name }: { name: string }) {
 }
 
 /* ---------- Nav ---------- */
-export function Nav({ logo, links, cta }: { logo: ReactNode; links: Link[]; cta: Link }) {
+export function Nav({ logo, logoHref, links, cta }: { logo: ReactNode; logoHref: string; links: Link[]; cta: Link }) {
   return (
     <header className="sticky top-0 z-50 border-b border-line bg-bg/85 backdrop-blur-md">
       <nav aria-label="Main" className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-8">
-        <a href="#top" className="shrink-0">{logo}</a>
+        <a href={logoHref} className="shrink-0">{logo}</a>
         <div className="hidden gap-7 text-sm text-ink-muted md:flex">
           {links.map((l) => <a key={l.href} href={l.href} className="transition-colors hover:text-ink">{l.label}</a>)}
         </div>
@@ -159,7 +159,7 @@ export function Steps({ steps }: { steps: { title: string; body: string; tag: st
   );
 }
 
-export function Footer({ logo, tagline, links, legal }: { logo: ReactNode; tagline: string; links: Link[]; legal: ReactNode }) {
+export function Footer({ logo, tagline, links, pages, legal }: { logo: ReactNode; tagline: string; links: Link[]; pages: Link[]; legal: ReactNode }) {
   return (
     <footer className="border-t border-line bg-bg py-12">
       <Container>
@@ -172,7 +172,14 @@ export function Footer({ logo, tagline, links, legal }: { logo: ReactNode; tagli
             {links.map((l) => <li key={l.href}><a href={l.href} target="_blank" rel="noreferrer" className="text-ink-muted transition-colors hover:text-ink">{l.label}</a></li>)}
           </ul>
         </div>
-        <p className="mt-10 border-t border-line pt-6 text-sm leading-5 text-ink-muted">{legal}</p>
+        <div className="mt-10 flex flex-col gap-4 border-t border-line pt-6 text-sm leading-5 text-ink-muted md:flex-row md:items-start md:justify-between md:gap-8">
+          <p>{legal}</p>
+          <nav aria-label="Legal">
+            <ul className="flex gap-x-6">
+              {pages.map((l) => <li key={l.href}><a href={l.href} className="-my-2 inline-block py-2 underline underline-offset-4 transition-colors hover:text-ink">{l.label}</a></li>)}
+            </ul>
+          </nav>
+        </div>
       </Container>
     </footer>
   );

@@ -9,6 +9,10 @@ export const product = {
     { handle: "@fi0rdi", href: "https://x.com/fi0rdi" },
     { handle: "@enltddd", href: "https://x.com/enltddd" },
   ],
+  legal: [
+    { label: "Privacy", href: "/privacy" },
+    { label: "Terms", href: "/terms" },
+  ],
   /** Public, read-only Weekend Oracle endpoint (GET). Override at build time with VITE_ORACLE_URL. */
   apiUrl: import.meta.env.VITE_ORACLE_URL || "https://longtail-demo.taile5a25a.ts.net/api/oracle",
 };
