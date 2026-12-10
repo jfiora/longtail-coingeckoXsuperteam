@@ -22,7 +22,7 @@ export function evidenceLines(call: StoredCall): string[] | null {
     resultLabel(call.result),
     `Sealed ${shownPrice(call.price)}`,
     `CoinGecko ${shownPrice(call.resolvePrice)}`,
-    'Data by Coingecko API',
+    'Data by CoinGecko API',
     'Not financial advice. Market data for informational verification only.',
   ]
 }

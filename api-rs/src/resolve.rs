@@ -98,6 +98,22 @@ pub fn fine_chart_path(asset: &str, kind: &str) -> Option<String> {
     })
 }
 
+/// Read a live CoinGecko Solana onchain token price for arbitrary SPL mints (long-tail calls).
+/// Only usable when the server clock is within [`NEAR_MS`] of the call expiry.
+pub fn quote_from_onchain_token(body: &Value, now_ms: i64, at_ms: i64) -> Option<Quote> {
+    if (now_ms - at_ms).abs() > NEAR_MS {
+        return None;
+    }
+    let price_val = body.get("data")?.get("attributes")?.get("price_usd")?;
+    let price = price_val
+        .as_f64()
+        .or_else(|| price_val.as_str().and_then(|s| s.trim().parse::<f64>().ok()))?;
+    if !price.is_finite() || price <= 0.0 {
+        return None;
+    }
+    Some(Quote { price, proxy: false })
+}
+
 /// Read the CoinGecko series for this asset. Returns nothing when the series
 /// has no positive price within [`NEAR_MS`] of the expiry.
 pub fn quote_from_chart(kind: &str, body: &Value, at_ms: i64) -> Option<Quote> {

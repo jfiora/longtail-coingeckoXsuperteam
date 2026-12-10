@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons'
 import { useRouter } from 'expo-router'
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, { FadeIn, FadeInDown, useReducedMotion } from 'react-native-reanimated'
@@ -9,7 +9,7 @@ import { CallFeatureTake } from '@/features/call/call-feature-take'
 import { CyberDotsBackdrop, DaylightCard } from '@/features/design/ui/macro-brand-lockup'
 import { SmcChartSvg } from '@/features/design/ui/sparkline-svg'
 import { FollowFeature } from '@/features/follow/follow-feature'
-import type { ScreenerRow, SessionAsset } from '@/lib/api-types'
+import type { CatalogSearchCoin, ScreenerRow, SessionAsset, TapeTimeframe } from '@/lib/api-types'
 import { EMPTY, compactUsd, plain, reserveUsd, shortAddress, signed, usd } from '@/lib/format'
 import {
   convictionText,
@@ -24,40 +24,127 @@ import {
   topDriver,
   tradesText,
 } from '@/lib/screener'
+import { HIGH_RISK_WARNING, isSolanaAddress, tokenCheckToScreenerRow } from '@/lib/token-check'
 import { buildVerdict } from '@/lib/verdict'
 import { colors, fonts, radii } from '@/theme/theme'
-import { errorText, useScreener, useSessionAsset, useTape } from './data-access/api-client'
+import {
+  errorText,
+  readCheckedToken,
+  readSearchCoin,
+  useScreener,
+  useSessionAsset,
+  useTape,
+  useTokenCheck,
+} from './data-access/api-client'
 import { ScreenerUiAttribution } from './ui/screener-ui-attribution'
 import { ScreenerUiBadge, ScreenerUiContext } from './ui/screener-ui-badge'
 import { ScreenerUiModeSwitch } from './ui/screener-ui-mode-switch'
 import { ScreenerUiError, ScreenerUiLoading } from './ui/screener-ui-state'
+
+const DETAIL_TFS: TapeTimeframe[] = ['15m', '1h', '4h', '1d']
 
 function scoreText(score: number | null | undefined, available: boolean): string {
   if (!available || score == null || !Number.isFinite(score) || score <= 0) return EMPTY
   return `${score}/100`
 }
 
-export function ScreenerFeatureDetail({ id }: { id: string }) {
-  const screener = useScreener('all')
-  const row = screener.data?.rows.find((item) => item.id === id) ?? null
-
-  if (screener.isPending) return <ScreenerUiLoading label="Loading the screener…" />
-  if (!screener.data) {
-    return <ScreenerUiError message={errorText(screener.error)} onRetry={() => void screener.refetch()} />
+function searchCoinToRow(coin: CatalogSearchCoin): ScreenerRow {
+  return {
+    id: coin.id,
+    ticker: coin.ticker.toUpperCase(),
+    name: coin.name,
+    assetType: 'Solana',
+    universe: 'solana',
+    kind: 'Crypto',
+    image: coin.image,
+    coinId: coin.id,
+    poolAddress: null,
+    source: 'coingecko-spot',
+    price: coin.price,
+    gapOrChangePct: coin.change24h ?? coin.change,
+    gapPct: null,
+    change24h: coin.change24h ?? coin.change,
+    side: null,
+    lean: 'neutral',
+    verdict: 'Wait',
+    convictionLabel: 'Catalog',
+    tapeScore: 0,
+    convictionScore: 0,
+    conviction: {
+      score: 0,
+      side: null,
+      label: 'Catalog',
+      tapeComponent: 0,
+      contextComponent: 0,
+      sentimentComponent: 0,
+    },
+    factors: { manipulation: 0, structure: 0, zone: 0, poi: 0, volume: 0 },
+    entry: null,
+    level: null,
+    atr: null,
+    liquidityUsd: null,
+    volume24h: coin.volume24h,
+    marketCap: coin.marketCap,
+    risk: '',
   }
-  if (!row) return <ScreenerUiError message="This asset is not in the screener right now." />
-
-  return <Detail fetchedAt={screener.data.fetchedAt} row={row} updatedAt={screener.dataUpdatedAt} />
 }
 
-function Detail({ row, fetchedAt, updatedAt }: { row: ScreenerRow; fetchedAt: string; updatedAt: number }) {
+export function ScreenerFeatureDetail({ id }: { id: string }) {
+  const screener = useScreener('all')
+  const screenerRow = screener.data?.rows.find((item) => item.id === id) ?? null
+  const savedCheck = useMemo(() => (screenerRow ? null : readCheckedToken(id)), [id, screenerRow])
+  const savedSearch = useMemo(
+    () => (screenerRow || savedCheck ? null : readSearchCoin(id)),
+    [id, savedCheck, screenerRow],
+  )
+  const needsMintLookup = !screenerRow && !savedCheck && isSolanaAddress(id)
+  const liveTokenCheck = useTokenCheck(needsMintLookup ? id : null)
+
+  const checkData = savedCheck ?? liveTokenCheck.data ?? null
+
+  if (screener.isPending && !checkData && !savedSearch) {
+    return <ScreenerUiLoading label="Loading the screener…" />
+  }
+  if (needsMintLookup && liveTokenCheck.isPending && !checkData) {
+    return <ScreenerUiLoading label="Auditing Solana SPL token…" />
+  }
+
+  const resolvedRow: ScreenerRow | null =
+    screenerRow ?? (checkData ? tokenCheckToScreenerRow(checkData) : savedSearch ? searchCoinToRow(savedSearch) : null)
+
+  if (!resolvedRow) {
+    if (!screener.data && screener.isError) {
+      return <ScreenerUiError message={errorText(screener.error)} onRetry={() => void screener.refetch()} />
+    }
+    return <ScreenerUiError message="This asset is not in the screener right now." />
+  }
+
+  const highRiskWarning = checkData?.highRisk ? HIGH_RISK_WARNING : null
+  const fetchedAt = checkData?.fetchedAt ?? screener.data?.fetchedAt ?? ''
+  const updatedAt = screener.dataUpdatedAt || liveTokenCheck.dataUpdatedAt || 0
+
+  return <Detail fetchedAt={fetchedAt} highRiskWarning={highRiskWarning} row={resolvedRow} updatedAt={updatedAt} />
+}
+
+function Detail({
+  row,
+  fetchedAt,
+  updatedAt,
+  highRiskWarning,
+}: {
+  row: ScreenerRow
+  fetchedAt: string
+  updatedAt: number
+  highRiskWarning: string | null
+}) {
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const reduced = useReducedMotion()
   const [pro, setPro] = useState(false)
+  const [tf, setTf] = useState<TapeTimeframe>('1d')
   const [showDetailTiles, setShowDetailTiles] = useState(false)
 
-  const tape = useTape(tapePath(row))
+  const tape = useTape(tapePath(row, tf))
   const isRwa = row.universe === 'rwa'
   const desk = useSessionAsset(isRwa ? row.id : null)
   const asset: SessionAsset | null = isRwa ? desk.asset : null
@@ -65,7 +152,16 @@ function Detail({ row, fetchedAt, updatedAt }: { row: ScreenerRow; fetchedAt: st
   const move = moveOf(row)
   const reading = tape.data?.reading
 
-  const candleCloses = (tape.data?.candles ?? []).map((c) => c.c).filter((c) => Number.isFinite(c) && c > 0)
+  const validCandles = useMemo(
+    () => (tape.data?.candles ?? []).filter((c) => Number.isFinite(c.c) && c.c > 0),
+    [tape.data?.candles],
+  )
+  const candleCloses = useMemo(() => validCandles.map((c) => c.c), [validCandles])
+  const candleTimes = useMemo(() => validCandles.map((c) => c.t), [validCandles])
+  const livePrice = row.price ?? (candleCloses.length > 0 ? candleCloses[candleCloses.length - 1] : null)
+  const effectiveAtr = reading?.atr ?? row.atr ?? null
+  const tapeSource = tape.data?.source ?? row.source
+  const readingAvailable = hasReading(row) || Boolean(tape.data && (reading?.score ?? 0) > 0)
 
   return (
     <View style={styles.screen}>
@@ -83,7 +179,7 @@ function Detail({ row, fetchedAt, updatedAt }: { row: ScreenerRow; fetchedAt: st
               <ScreenerUiBadge stance={verdict.stance} />
             </View>
             <Text style={styles.priceSub}>
-              {usd(row.price)} ·{' '}
+              {usd(livePrice)} ·{' '}
               <Text
                 style={{
                   color:
@@ -114,25 +210,31 @@ function Detail({ row, fetchedAt, updatedAt }: { row: ScreenerRow; fetchedAt: st
         <View style={styles.tileGrid}>
           <Pressable onPress={() => setShowDetailTiles((v) => !v)} style={styles.tile}>
             <MaterialIcons
-              color={hasReading(row) ? colors.success : colors.warning}
-              name={hasReading(row) ? 'verified-user' : 'warning'}
+              color={readingAvailable ? colors.success : colors.warning}
+              name={readingAvailable ? 'verified-user' : 'warning'}
               size={18}
             />
             <Text style={styles.tileVal}>
-              {row.source === 'coingecko-onchain' ? 'Pool ✓' : row.source === 'coingecko-spot' ? 'Spot' : 'No Tape'}
+              {tapeSource === 'coingecko-onchain'
+                ? 'Pool ✓'
+                : tapeSource === 'coingecko-rwa-proxy'
+                  ? 'RWA Proxy'
+                  : tapeSource === 'coingecko-spot'
+                    ? 'Spot'
+                    : 'No Tape'}
             </Text>
           </Pressable>
 
           <Pressable onPress={() => setShowDetailTiles((v) => !v)} style={styles.tile}>
             <MaterialIcons color={colors.tertiary} name="water-drop" size={18} />
             <Text numberOfLines={1} style={styles.tileVal}>
-              {isRwa ? liquidityText(row) : compactUsd(row.volume24h)}
+              {isRwa ? liquidityText(row) : row.liquidityUsd ? liquidityText(row) : compactUsd(row.volume24h)}
             </Text>
           </Pressable>
 
           <Pressable onPress={() => setShowDetailTiles((v) => !v)} style={styles.tile}>
             <MaterialIcons color={colors.primary} name="pie-chart" size={18} />
-            <Text style={styles.tileVal}>{scoreText(reading?.score ?? row.tapeScore, hasReading(row))}</Text>
+            <Text style={styles.tileVal}>{scoreText(reading?.score ?? row.tapeScore, readingAvailable)}</Text>
           </Pressable>
 
           <Pressable onPress={() => setShowDetailTiles((v) => !v)} style={styles.tile}>
@@ -146,7 +248,7 @@ function Detail({ row, fetchedAt, updatedAt }: { row: ScreenerRow; fetchedAt: st
         {showDetailTiles ? (
           <DaylightCard style={styles.detailDrawer}>
             <View style={styles.drawerRow}>
-              <Text style={styles.drawerText}>Source: {sourceLabel(row.source)}</Text>
+              <Text style={styles.drawerText}>Source: {sourceLabel(tapeSource)}</Text>
               <Text style={styles.drawerText}>Pool: {shortAddress(row.poolAddress ?? asset?.pool?.address)}</Text>
             </View>
             {isRwa && asset ? (
@@ -165,39 +267,57 @@ function Detail({ row, fetchedAt, updatedAt }: { row: ScreenerRow; fetchedAt: st
           </View>
         ) : null}
 
-        {/* Layer 2: Engine Verdict + SMC Chart */}
+        {/* Layer 2: Engine Verdict + Multi-Timeframe SMC Chart */}
         <DaylightCard style={styles.engineCard}>
           <View style={styles.engineHeader}>
             <View style={styles.engineTitleCol}>
               <View style={styles.engineTitleRow}>
-                <Text style={styles.engineTitle}>Engine · {tape.data?.tf ?? '1d'}</Text>
+                <Text style={styles.engineTitle}>Engine · {tape.data?.tf ?? tf}</Text>
                 <ScreenerUiContext label={verdict.context} />
               </View>
-              <Text style={styles.engineSummary}>{verdict.headline}</Text>
+              <Text style={styles.engineSummary}>{reading?.line || verdict.headline}</Text>
             </View>
+          </View>
+
+          {/* Timeframe Chips: 15m | 1h | 4h | 1d */}
+          <View style={styles.tfRow}>
+            {DETAIL_TFS.map((item) => {
+              const active = tf === item
+              return (
+                <Pressable
+                  key={item}
+                  onPress={() => setTf(item)}
+                  style={[styles.tfChip, active ? styles.tfChipOn : styles.tfChipOff]}
+                >
+                  <Text style={[styles.tfText, active ? styles.tfTextOn : styles.tfTextOff]}>{item}</Text>
+                </Pressable>
+              )
+            })}
           </View>
 
           <ScreenerUiModeSwitch onChange={setPro} pro={pro} />
 
-          {/* SMC Chart from real closed candles */}
+          {/* SMC Chart from real closed candles + real paint.boxes / paint.band */}
           <View style={styles.chartBox}>
             {candleCloses.length >= 2 ? (
               <SmcChartSvg
-                fvgLabel="FVG ZONE"
-                height={132}
+                candleTimes={candleTimes}
+                entry={reading?.entry ?? row.entry}
+                height={146}
+                level={reading?.level ?? row.level}
+                paint={reading?.paint}
                 points={candleCloses}
-                sweepLabel={reading?.level != null ? `LEVEL ${usd(reading.level)}` : undefined}
               />
             ) : tape.isPending ? (
-              <ScreenerUiLoading label="Reading closed-candle tape…" />
+              <ScreenerUiLoading label={`Reading ${tf} closed-candle tape…`} />
             ) : (
-              <Text style={styles.noChartText}>No candle series available for this asset.</Text>
+              <Text style={styles.noChartText}>No {tf} candle series available for this asset.</Text>
             )}
 
             <View style={styles.chartFooter}>
-              <Text style={styles.chartMeta}>Tape {scoreText(reading?.score ?? row.tapeScore, hasReading(row))}</Text>
+              <Text style={styles.chartMeta}>Tape {scoreText(reading?.score ?? row.tapeScore, readingAvailable)}</Text>
               <Text style={styles.chartDriver}>
-                {hasReading(row) ? topDriver(reading?.factors ?? row.factors) : EMPTY}
+                {readingAvailable ? topDriver(reading?.factors ?? row.factors) : EMPTY}
               </Text>
             </View>
           </View>
@@ -220,7 +340,7 @@ function Detail({ row, fetchedAt, updatedAt }: { row: ScreenerRow; fetchedAt: st
                 note="Factors from the closed-candle tape. Shown only when a tape exists."
                 title="Structure (SMC / Wyckoff)"
               >
-                {hasReading(row) ? (
+                {readingAvailable ? (
                   factorLines(reading?.factors ?? row.factors).map((factor) => (
                     <Line key={factor.key} label={factor.label} value={`${factor.value}/${factor.max}`} />
                   ))
@@ -229,15 +349,13 @@ function Detail({ row, fetchedAt, updatedAt }: { row: ScreenerRow; fetchedAt: st
                 )}
               </Section>
 
-              <Section
-                note="Reference prices from the last closed daily candle. Not orders."
-                title="Levels & Conviction"
-              >
+              <Section note="Reference prices from the last closed candle. Not orders." title="Levels & Conviction">
                 <Line label="Entry" value={usd(reading ? reading.entry : row.entry)} />
                 <Line label="Level" value={usd(reading ? reading.level : row.level)} />
+                <Line label="ATR (14)" value={usd(effectiveAtr)} />
                 <Line
                   label="Conviction"
-                  value={hasReading(row) && row.convictionScore > 0 ? convictionText(row) : EMPTY}
+                  value={readingAvailable && row.convictionScore > 0 ? convictionText(row) : EMPTY}
                 />
               </Section>
 
@@ -268,19 +386,22 @@ function Detail({ row, fetchedAt, updatedAt }: { row: ScreenerRow; fetchedAt: st
 
         <FollowFeature assetId={row.id} />
 
-        {/* Layer 3: Seal Call */}
+        {/* Layer 3: Seal Call (1-sig MWA Memo v2 + 15m/1h/4h/24h + Range) */}
         <CallFeatureTake
           assetId={row.id}
+          atr={effectiveAtr}
           engine={row.side === 'long' || row.side === 'short' ? row.side : 'wait'}
+          highRiskWarning={highRiskWarning}
           note={
             row.universe === 'rwa'
-              ? 'Paper call for 1 hour. The sealed price is the tokenized CoinGecko print, a proxy for the stock, not the official quote. No funds move.'
-              : row.source === 'coingecko-spot'
-                ? 'Paper call for 1 hour. The sealed price is the CoinGecko spot print, a proxy. No funds move.'
-                : 'Paper call for 1 hour. The sealed price is the CoinGecko price on this screen. No funds move.'
+              ? 'Paper thesis on devnet. The sealed price is the tokenized CoinGecko print, a proxy for the stock, not the official quote. No funds move.'
+              : tapeSource === 'coingecko-spot'
+                ? 'Paper thesis on devnet. The sealed price is the CoinGecko spot print, a proxy. No funds move.'
+                : 'Paper thesis on devnet. The sealed price is the live CoinGecko price on this screen. No funds move.'
           }
-          price={row.price}
+          price={livePrice}
           rwa={row.universe === 'rwa'}
+          ticker={row.ticker}
         />
 
         <ScreenerUiAttribution fetchedAt={fetchedAt} updatedAt={updatedAt} />
@@ -383,15 +504,6 @@ const styles = StyleSheet.create({
   },
   headerLeft: { alignItems: 'center', flex: 1, flexDirection: 'row', gap: 10 },
   headerMeta: { flex: 1 },
-  universePill: {
-    backgroundColor: colors.surfaceContainerLow,
-    borderColor: colors.hairline,
-    borderRadius: radii.full,
-    borderWidth: 1,
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-  },
-  universeText: { color: colors.onSurfaceVariant, fontFamily: fonts.monoBold, fontSize: 11 },
   lineLabel: { color: colors.onSurfaceVariant, flex: 1, fontFamily: fonts.body, fontSize: 13 },
   lineRow: { flexDirection: 'row', gap: 12, justifyContent: 'space-between' },
   noChartText: {
@@ -444,6 +556,19 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     paddingHorizontal: 16,
   },
+  tfChip: {
+    borderRadius: radii.full,
+    borderWidth: 1,
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  tfChipOff: { backgroundColor: colors.surfaceContainerLow, borderColor: colors.hairline },
+  tfChipOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  tfRow: { flexDirection: 'row', gap: 6 },
+  tfText: { fontFamily: fonts.monoBold, fontSize: 11.5 },
+  tfTextOff: { color: colors.onSurface },
+  tfTextOn: { color: '#FFFFFF' },
   ticker: { color: colors.onSurface, fontFamily: fonts.display, fontSize: 19 },
   tickerLine: { alignItems: 'center', flexDirection: 'row', gap: 8 },
   tile: {
@@ -459,6 +584,15 @@ const styles = StyleSheet.create({
   },
   tileGrid: { flexDirection: 'row', gap: 6 },
   tileVal: { color: colors.onSurface, fontFamily: fonts.monoBold, fontSize: 11, fontVariant: ['tabular-nums'] },
+  universePill: {
+    backgroundColor: colors.surfaceContainerLow,
+    borderColor: colors.hairline,
+    borderRadius: radii.full,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  universeText: { color: colors.onSurfaceVariant, fontFamily: fonts.monoBold, fontSize: 11 },
   watchBody: { color: colors.onSurface, fontFamily: fonts.body, fontSize: 13.5, lineHeight: 19 },
   watchBox: {
     backgroundColor: colors.crimsonSoft,

@@ -48,6 +48,13 @@
           "color": "#B81D2B"
         }
       ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow MacroStrategy to scan Solana token mint QR codes.",
+          "recordAudioAndroid": false
+        }
+      ],
       "expo-sharing"
     ],
     "scheme": "macrostrategy",

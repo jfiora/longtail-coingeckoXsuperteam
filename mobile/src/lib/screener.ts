@@ -1,7 +1,7 @@
 // Pure view logic for the screener (M2) and the asset detail (M3). No React, no network.
 
 import { EMPTY, reserveUsd, signed, usd } from './format.ts'
-import type { Factors, RowSource, ScreenerRow, Universe } from './api-types.ts'
+import type { Factors, RowSource, ScreenerRow, TapeTimeframe, Universe } from './api-types.ts'
 
 export type Badge = 'LONG' | 'SHORT' | 'WAIT'
 
@@ -66,11 +66,16 @@ export function badgeCounts(rows: ScreenerRow[]): Record<Badge, number> {
   return out
 }
 
-/** `GET /tape` path for the daily read, or null when the row has neither a pool nor a coin id. */
-export function tapePath(row: Pick<ScreenerRow, 'poolAddress' | 'coinId' | 'ticker'>): string | null {
+/** `GET /tape` path for the chosen timeframe, or null when the row has neither a pool, coin id, nor RWA id. */
+export function tapePath(
+  row: Pick<ScreenerRow, 'poolAddress' | 'coinId' | 'ticker'> & { id?: string; universe?: string },
+  tf: TapeTimeframe = '1d',
+): string | null {
   const label = encodeURIComponent(row.ticker)
-  if (row.poolAddress) return `/tape?tf=1d&pool=${encodeURIComponent(row.poolAddress)}&label=${label}`
-  if (row.coinId) return `/tape?tf=1d&coin=${encodeURIComponent(row.coinId)}&label=${label}`
+  const rwaSuffix = row.universe === 'rwa' && row.id ? `&rwa=${encodeURIComponent(row.id)}` : ''
+  if (row.poolAddress) return `/tape?tf=${tf}&pool=${encodeURIComponent(row.poolAddress)}${rwaSuffix}&label=${label}`
+  if (row.coinId) return `/tape?tf=${tf}&coin=${encodeURIComponent(row.coinId)}${rwaSuffix}&label=${label}`
+  if (row.universe === 'rwa' && row.id) return `/tape?tf=${tf}&rwa=${encodeURIComponent(row.id)}&label=${label}`
   return null
 }
 

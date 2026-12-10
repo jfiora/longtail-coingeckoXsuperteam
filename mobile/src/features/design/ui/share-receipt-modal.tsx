@@ -1,81 +1,91 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons'
-import { useMemo, useRef, useState } from 'react'
-import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import * as Haptics from 'expo-haptics'
 import * as Sharing from 'expo-sharing'
+import QRCode from 'qrcode'
+import { useMemo, useRef, useState } from 'react'
+import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import Svg, { Path, Rect } from 'react-native-svg'
 import { captureRef } from 'react-native-view-shot'
 
 import { ellipsify } from '@/features/wallet/util/ellipsify'
-import { resultLabel, shownPrice, sideLabel, whenText, type StoredCall } from '@/lib/call'
+import {
+  computeCallDelta,
+  formatBandPct,
+  resultLabel,
+  shownPrice,
+  sideLabel,
+  whenText,
+  type StoredCall,
+} from '@/lib/call'
 import { EMPTY, signed } from '@/lib/format'
 import { evidenceLines } from '@/lib/track'
+import { explorerTx } from '@/lib/verify'
 import { colors, fonts, radii, shareCardThemes, type ShareCardThemeId } from '@/theme/theme'
 import { GradientBackdrop, MacroBrandLockup, RadialGlow } from './macro-brand-lockup'
 import { WaveSparklineSvg } from './sparkline-svg'
 
-function buildMiniQrCells(seed: string): boolean[][] {
-  let h = 2166136261
-  for (let i = 0; i < seed.length; i += 1) {
-    h ^= seed.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  const grid: boolean[][] = []
-  for (let r = 0; r < 7; r += 1) {
-    const row: boolean[] = []
-    for (let c = 0; c < 7; c += 1) {
-      const isCorner = (r < 2 && c < 2) || (r < 2 && c > 4) || (r > 4 && c < 2)
-      if (isCorner) {
-        row.push(true)
-      } else {
-        h = Math.imul(h ^ (r * 31 + c * 17), 16777619)
-        row.push(Math.abs(h) % 10 > 4)
+/** Real scannable QR code SVG pointing to the verified Solana Devnet Explorer transaction. */
+function ExplorerQrSvg({ url, size = 64 }: { url: string; size?: number }) {
+  const qr = useMemo(() => {
+    try {
+      const code = QRCode.create(url, { errorCorrectionLevel: 'M' })
+      const count = code.modules.size
+      const data = code.modules.data
+      const parts: string[] = []
+      for (let r = 0; r < count; r += 1) {
+        for (let c = 0; c < count; c += 1) {
+          if (data[r * count + c]) {
+            parts.push(`M${c + 2} ${r + 2}h1v1h-1z`)
+          }
+        }
       }
+      return { viewSize: count + 4, path: parts.join('') }
+    } catch {
+      return null
     }
-    grid.push(row)
-  }
-  return grid
-}
+  }, [url])
 
-function buildTrajectoryPoints(entry: number | null, exit: number | null, seed: string): number[] {
-  const e = entry && entry > 0 ? entry : 100
-  const x = exit && exit > 0 ? exit : e * 1.01
-  let h = 1337
-  for (let i = 0; i < seed.length; i += 1) {
-    h = (h * 31 + seed.charCodeAt(i)) % 997
-  }
-  const delta = x - e
-  const steps = 16
-  const pts: number[] = []
-  for (let i = 0; i <= steps; i += 1) {
-    const t = i / steps
-    const wave = Math.sin(t * Math.PI * 2.5 + h) * (Math.abs(delta) * 0.22 + e * 0.004) * Math.sin(t * Math.PI)
-    pts.push(e + delta * t + wave)
-  }
-  pts[0] = e
-  pts[steps] = x
-  return pts
-}
+  if (!qr) return null
 
-function computeThesisDelta(call: StoredCall, markPrice: number | null): number | null {
-  const exit = call.resolvePrice ?? markPrice
-  if (!call.price || call.price <= 0 || !exit || exit <= 0) return null
-  const raw = ((exit - call.price) / call.price) * 100
-  if (call.side === 'long') return raw
-  if (call.side === 'short') return -raw
-  return -Math.abs(raw)
+  return (
+    <View style={styles.qrBox}>
+      <Svg height={size} viewBox={`0 0 ${qr.viewSize} ${qr.viewSize}`} width={size}>
+        <Rect fill="#FFFFFF" height={qr.viewSize} width={qr.viewSize} x="0" y="0" />
+        <Path d={qr.path} fill="#09090B" />
+      </Svg>
+    </View>
+  )
 }
 
 /**
- * Editorial Evidence Share Card Studio:
- * 3 visual themes (Obsidian, Crimson Seal, Editorial),
- * honest CoinGecko entry/expiry prints, proxy labeling, Solana Devnet Memo hash,
- * mandatory "Data by Coingecko API" attribution and non-financial-advice disclaimer.
+ * Honest price trajectory: uses real price points when available, or a clean straight
+ * segment from Sealed -> Expiry/Mark with zero synthetic sine waves.
+ */
+function honestTrajectoryPoints(
+  realPoints: number[] | undefined,
+  entry: number | null,
+  exit: number | null,
+): number[] | null {
+  const cleaned = (realPoints ?? []).filter((p) => Number.isFinite(p) && p > 0)
+  if (cleaned.length >= 2) return cleaned
+  if (entry && entry > 0 && exit && exit > 0) return [entry, exit]
+  if (entry && entry > 0) return [entry, entry]
+  return null
+}
+
+/**
+ * Editorial Evidence Share Card Studio (Phase C.4):
+ * - 3 visual themes (Obsidian, Crimson Seal, Editorial)
+ * - Honest CoinGecko entry/expiry prints and real trajectory (never Math.sin)
+ * - Real scannable QR code pointing to Solana Explorer Devnet transaction
+ * - Unified "Data by CoinGecko API" attribution and non-financial-advice disclaimer
  */
 export function ShareReceiptModal({
   visible,
   call,
   ticker,
   markPrice = null,
+  trajectoryPoints,
   onClose,
   onOpenEvidence,
 }: {
@@ -83,6 +93,7 @@ export function ShareReceiptModal({
   call: StoredCall | null
   ticker?: string
   markPrice?: number | null
+  trajectoryPoints?: number[]
   onClose: () => void
   onOpenEvidence?: (assetId: string) => void
 }) {
@@ -93,23 +104,24 @@ export function ShareReceiptModal({
 
   const theme = shareCardThemes[themeId]
   const displayTicker = (ticker || call?.asset || 'ASSET').toUpperCase()
-  const delta = useMemo(() => (call ? computeThesisDelta(call, markPrice) : null), [call, markPrice])
+  const delta = useMemo(() => (call ? computeCallDelta(call, markPrice) : null), [call, markPrice])
   const isMiss = call?.result === 'loss'
-  const isPositive = delta != null ? delta >= 0 : !isMiss
-  const qrCells = useMemo(() => buildMiniQrCells(call?.tx ?? 'macrostrategy'), [call?.tx])
+  const isPositive = call?.result === 'win' ? true : isMiss ? false : delta != null ? delta >= 0 : true
   const trajectory = useMemo(
-    () => buildTrajectoryPoints(call?.price ?? null, call?.resolvePrice ?? markPrice, call?.id ?? 'seed'),
-    [call?.id, call?.price, call?.resolvePrice, markPrice],
+    () => honestTrajectoryPoints(trajectoryPoints, call?.price ?? null, call?.resolvePrice ?? markPrice),
+    [call?.price, call?.resolvePrice, markPrice, trajectoryPoints],
   )
 
   if (!call) return null
 
   const lines = evidenceLines(call)
+  const txUrl = explorerTx(call.tx)
   const deltaColor = isPositive ? theme.pnlUp : theme.pnlDown
-  const outcomeLabel = call.result ? resultLabel(call.result).toUpperCase() : 'OPEN THESIS'
+  const outcomeLabel = call.result ? resultLabel(call.result).toUpperCase() : `OPEN ${call.horizon.toUpperCase()}`
   const exitShown = shownPrice(call.resolvePrice ?? markPrice)
   const deltaShown = delta != null ? signed(delta) : EMPTY
   const stampColor = isMiss ? '#FF5266' : theme.accent
+  const rangeMeta = call.side === 'range' && call.bandPct ? ` ${formatBandPct(call.bandPct)}` : ''
 
   async function handleShareImage() {
     if (!cardRef.current || sharing || !call) return
@@ -139,10 +151,10 @@ export function ShareReceiptModal({
     const text = [
       `MacroStrategy · Evidence Card`,
       '',
-      `$${displayTicker} · ${sideLabel(call.side)} · ${outcomeLabel} (${deltaShown})`,
+      `$${displayTicker} · ${sideLabel(call.side)}${rangeMeta} (${call.horizon}) · ${outcomeLabel} (${deltaShown})`,
       `Sealed ${shownPrice(call.price)} → ${exitShown}`,
-      `Solana Devnet Memo ${ellipsify(call.tx, 4)} · Paper thesis`,
-      lines ? lines[5] : 'Data by Coingecko API',
+      `Solana Devnet Memo: ${txUrl}`,
+      lines ? lines[5] : 'Data by CoinGecko API',
       lines ? lines[6] : 'Not financial advice. Market data for informational verification only.',
     ].join('\n')
     void Linking.openURL(`https://x.com/intent/tweet?text=${encodeURIComponent(text)}`)
@@ -206,7 +218,8 @@ export function ShareReceiptModal({
                 <View style={styles.tickerRow}>
                   <Text style={[styles.heroTicker, { color: theme.textPrimary }]}>${displayTicker}</Text>
                   <Text style={[styles.sideMeta, { color: theme.accent }]}>
-                    {sideLabel(call.side).toUpperCase()} · {call.kind.toUpperCase()}
+                    {sideLabel(call.side).toUpperCase()}
+                    {rangeMeta} · {call.horizon.toUpperCase()}
                   </Text>
                 </View>
                 <Text style={[styles.heroDelta, { color: deltaColor }]}>{deltaShown}</Text>
@@ -217,17 +230,19 @@ export function ShareReceiptModal({
                 ) : null}
               </View>
 
-              {/* 3. Full-bleed Trajectory Wave */}
-              <View style={styles.waveWrap}>
-                <WaveSparklineSvg
-                  baselineY
-                  fillColor={deltaColor}
-                  glowColor={deltaColor}
-                  height={72}
-                  points={trajectory}
-                  strokeColor={deltaColor}
-                />
-              </View>
+              {/* 3. Honest Trajectory (real prices or clean Sealed -> Expiry line) */}
+              {trajectory ? (
+                <View style={styles.waveWrap}>
+                  <WaveSparklineSvg
+                    baselineY
+                    fillColor={deltaColor}
+                    glowColor={deltaColor}
+                    height={68}
+                    points={trajectory}
+                    strokeColor={deltaColor}
+                  />
+                </View>
+              ) : null}
 
               {/* 4. Institutional Ledger Strip */}
               <View style={[styles.ledgerGrid, { borderBottomColor: theme.hairline, borderTopColor: theme.hairline }]}>
@@ -253,32 +268,23 @@ export function ShareReceiptModal({
                 </View>
               </View>
 
-              {/* 5. Footer Proof + Attribution + Mini QR */}
+              {/* 5. Footer Proof + Attribution + Scannable Solana Explorer QR */}
               <View style={styles.cardFooter}>
                 <View style={styles.footerTextCol}>
                   <Text style={[styles.footerHandle, { color: theme.textPrimary }]}>
                     {ellipsify(call.address, 4)} · MEMO {ellipsify(call.tx, 4)}
                   </Text>
                   <Text style={[styles.footerCg, { color: theme.textMuted }]}>
-                    Data by Coingecko API · {whenText(call.at)}
+                    Data by CoinGecko API · {whenText(call.at)}
                   </Text>
                   <Text style={[styles.footerNote, { color: theme.textMuted }]}>
                     Not financial advice. Market data for informational verification only.
                   </Text>
                 </View>
 
-                <View style={styles.qrBox}>
-                  {qrCells.map((row, r) => (
-                    <View key={r} style={styles.qrRow}>
-                      {row.map((filled, c) => (
-                        <View
-                          key={`${r}-${c}`}
-                          style={[styles.qrCell, { backgroundColor: filled ? '#09090B' : '#FFFFFF' }]}
-                        />
-                      ))}
-                    </View>
-                  ))}
-                </View>
+                <Pressable accessibilityLabel="Open on Solana Explorer" onPress={() => void Linking.openURL(txUrl)}>
+                  <ExplorerQrSvg size={64} url={txUrl} />
+                </Pressable>
               </View>
             </View>
 
@@ -400,11 +406,9 @@ const styles = StyleSheet.create({
   qrBox: {
     backgroundColor: '#FFFFFF',
     borderRadius: 6,
-    gap: 1.5,
-    padding: 4,
+    overflow: 'hidden',
+    padding: 3,
   },
-  qrCell: { height: 5.5, width: 5.5 },
-  qrRow: { flexDirection: 'row', gap: 1.5 },
   recallBtn: { alignItems: 'center', paddingVertical: 6 },
   recallText: { color: 'rgba(255,255,255,0.78)', fontFamily: fonts.mono, fontSize: 11.5 },
   scrollContent: { flexGrow: 1, justifyContent: 'center', padding: 16 },
@@ -440,7 +444,7 @@ const styles = StyleSheet.create({
   themeLabel: { fontFamily: fonts.monoBold, fontSize: 10.5 },
   tickerRow: { alignItems: 'baseline', flexDirection: 'row', justifyContent: 'space-between' },
   topBar: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
-  waveWrap: { height: 72, marginHorizontal: -20 },
+  waveWrap: { height: 68, marginHorizontal: -20 },
   xBtn: {
     alignItems: 'center',
     backgroundColor: '#FFFFFF',

@@ -1,6 +1,6 @@
 # Spec — Fases Pendientes hacia Release v1.0 (Hackathon Superteam × CoinGecko × Seeker)
 
-**Estado:** Fases A y B completadas (Fases C–D pendientes de ejecución según [`AGENTS.md`](../../AGENTS.md))  
+**Estado:** Fases A, B y C completadas (Fase D pendiente de ejecución según [`AGENTS.md`](../../AGENTS.md))  
 **Fecha:** 8 dic 2026  
 **Deadline del track:** **15 dic 2026, 23:59 UTC** *(Listing: "Long Tail: Seeker Mobile Apps with CoinGecko Data")*  
 **Documentos relacionados:** [`AGENTS.md`](../../AGENTS.md) · [`DESIGN_SYSTEM.md`](../DESIGN_SYSTEM.md) · [`seeker-app.md`](seeker-app.md) · [`product-v3.md`](product-v3.md) · [`railway-postgres-state.md`](railway-postgres-state.md)  
@@ -106,47 +106,47 @@ El objetivo es pasar de una app visualmente sólida pero con datos fríos y feat
 
 ---
 
-### Fase C — Long-Tail Onchain Scanner & Experiencia Nativa Seeker (`api-rs` + `mobile/`)
+### Fase C — Long-Tail Onchain Scanner & Experiencia Nativa Seeker (`api-rs` + `mobile/`) ✅ COMPLETADA
 **Objetivo:** Convertir las piezas simuladas en capacidades móviles reales que exploten CoinGecko Onchain y el hardware del teléfono.
 
-#### C.1 Endpoint Long-Tail `GET /token-check` (`api-rs`)
-- Nuevo endpoint `GET /token-check?mint=<base58>` (y soporte de búsqueda por `?q=` vía `catalog::search_catalog`):
+#### C.1 Endpoint Long-Tail `GET /token-check` (`api-rs`) — ✅
+- [x] Nuevo endpoint `GET /token-check?mint=<base58>` (`api-rs/src/token_check.rs`, con soporte de búsqueda `?q=` vía `catalog::search_catalog` y fallback onchain SPL en `resolve.rs`/`social.rs`):
   - Consulta en CoinGecko (cacheados 60s):
     1. `/onchain/networks/solana/tokens/{mint}` (precio, FDV/MCap, volumen 24h, metadata).
     2. `/onchain/networks/solana/tokens/{mint}/pools?page=1` (liquidez del pool principal en USD, par, edad/created_at si existe, dirección del pool).
     3. `/onchain/networks/solana/tokens/{mint}/trades` o métricas de `transactions` del pool (buys vs sells recientes).
-    4. `/onchain/networks/solana/tokens/{mint}/info` o `/top_holders` si están disponibles en el plan actual; si un campo no viene en la respuesta, devolver `null` (renderizado como `—`, jamás inventado).
+    4. `/onchain/networks/solana/tokens/{mint}/info` y `/top_holders` si están disponibles en el plan actual; si un campo no viene en la respuesta, devuelve `null` (renderizado como `—`, jamás inventado).
   - Calcula de forma determinista **`SafetyGrade` (`A`..`F`)** y lista `reasons[]` en inglés claro citando cada cifra real de CoinGecko.
   - Devuelve también `assetId` / `poolAddress` para navegar directo al expediente y poder sellar una tesis sobre **cualquier token SPL**, incluso si no está en las 32 filas del screener.
 
-#### C.2 Cámara QR Real + Mint Check en `ScanMintModal` (`mobile/`)
-- Instalar `expo-camera` (compatible con Expo SDK 58 y prebuild Android) con permiso `CAMERA` declarado limpiamente en `mobile/app.json`.
-- En `ScanMintModal`:
-  - Vista de cámara real con el retículo carmesí ya diseñado; al detectar un QR (dirección Solana base58, URI `solana:<mint>`, o URL de Jupiter/DexScreener/Birdeye/Pump que contenga un mint base58), parsear el mint automáticamente con feedback háptico (`impactAsync(Medium)`).
-  - Mantener fallback de pegado directo de mint y búsqueda en vivo contra `GET /catalog?q=...` + `GET /token-check?mint=...` (para que funcione perfecto también en emulador sin cámara física).
-  - Mostrar tarjeta de **3-Second Safety Grade (`A–F`)** con liquidez, edad/volumen, buys/sells y botón directo a `Open Evidence & Seal`.
-  - Si `grade === 'F'`, no bloquear el call pero mostrar advertencia explícita antes de sellar: `"High-risk pool — your sealed record will show it."`
+#### C.2 Cámara QR Real + Mint Check en `ScanMintModal` (`mobile/`) — ✅
+- [x] Instalado `expo-camera` (compatible con Expo SDK 58 y prebuild Android) con permiso `CAMERA` declarado limpiamente en `mobile/app.json` (`recordAudioAndroid: false`).
+- [x] En `ScanMintModal`:
+  - Vista de cámara real (`CameraView`) con el retículo carmesí y linterna; al detectar un QR (dirección Solana base58, URI `solana:<mint>`, o URL de Jupiter/DexScreener/Birdeye/Pump/Solscan que contenga un mint base58), parsea el mint automáticamente con feedback háptico (`impactAsync(Medium)`).
+  - Fallback de pegado directo desde portapapeles (`expo-clipboard`) y búsqueda en vivo contra `GET /catalog?q=...` + `GET /token-check?mint=...`.
+  - Tarjeta de **3-Second Safety Grade (`A–F`)** con liquidez, volumen 24h, edad del pool, buys/sells, razones CoinGecko y botón directo a `Open Evidence & Seal` (soportando cualquier SPL mint y búsqueda del catálogo en `ScreenerFeatureDetail`).
+  - Si `grade === 'F'`, muestra advertencia explícita tanto en el scanner como antes de sellar: `"High-risk pool — your sealed record will show it."`
 
-#### C.3 Faucet Devnet In-App + Selector de Horizonte y `Range` (`mobile/`)
-- **Devnet Airdrop:** En `WalletConnectModal` y en `CallFeatureTake` (cuando `balance < fee`), agregar botón `"Request 1 Devnet SOL"` (`requestAirdrop` sobre el RPC devnet activo + link fallback a `https://faucet.solana.com` copiando la address al portapapeles si el RPC público rate-limitea).
-- **Horizontes (`15m`, `1h`, `4h`, `24h`) y selector `Bullish | Range | Bearish`:**
-  - Mostrar antes de firmar la regla exacta de resolución (ej. `"15m Range: Confirmed if expiry stays within ±0.8% of $133.25"`).
-  - Permitir sellar múltiples calls del mismo activo a lo largo del tiempo (no pisar el historial por `(address, assetId)`).
-- **Selector de timeframe en Expediente y Brief:** Chips `15m | 1h | 4h | 1d` leyendo `GET /tape?tf=...`.
+#### C.3 Faucet Devnet In-App + Selector de Horizonte y `Range` (`mobile/`) — ✅
+- [x] **Devnet Airdrop:** `DevnetFaucetButton` en `WalletConnectModal` y en `CallFeatureTake` (cuando `balance < fee`), con `"Request 1 Devnet SOL"` (`requestAirdrop` sobre RPC devnet + link fallback a `https://faucet.solana.com` copiando la address al portapapeles si rate-limitea).
+- [x] **Horizontes (`15m`, `1h`, `4h`, `24h`), `Bullish | Range | Bearish` y 1 firma MWA (`v: 2`):**
+  - Muestra antes de firmar la regla exacta de resolución (ej. `"15m Range: Confirmed if expiry stays within ±0.8% of $133.25"`).
+  - Historial multi-call por activo sincronizado con `GET /calls?address=<pubkey>` sin pisar calls previos.
+- [x] **Selector de timeframe en Expediente y Brief:** Chips `15m | 1h | 4h | 1d` leyendo `GET /tape?tf=...`.
 
-#### C.4 Honestidad Visual: Gráficos Reales, Share Card Real y Atribución (`mobile/`)
-- **`SmcChartSvg` (`sparkline-svg.tsx`):** Renderizar `paint.boxes` (FVG / OB reales escalados al dominio `min..max` de los precios), `paint.band` (`high/low/eq`), `reading.entry` y `reading.level`. Si `paint.boxes` está vacío, **no dibujar ninguna caja `FVG ZONE` falsa**.
-- **`ShareReceiptModal` (`share-receipt-modal.tsx`):**
-  - Reemplazar `buildTrajectoryPoints` (actualmente `Math.sin`) por la serie real de precios de la ventana del call o, si no está disponible, una recta limpia `Sealed → Expiry` sin ondas inventadas.
-  - Reemplazar `buildMiniQrCells` (actualmente un hash visual 7×7 no escaneable) por un QR real apuntando a `explorerTx(call.tx)` o por un sello tipográfico verificable con el hash y enlace real.
-- **Atribución unificada:** Corregir `"Data by Coingecko API"` → **`"Data by CoinGecko API"`** en `screener-ui-attribution.tsx`, `share-receipt-modal.tsx`, `receipt-detail-modal.tsx`, `track-feature-feed.tsx`, `scan-mint-modal.tsx`, `android-widget-modal.tsx` y `settings-feature-entry.tsx`.
+#### C.4 Honestidad Visual: Gráficos Reales, Share Card Real y Atribución (`mobile/`) — ✅
+- [x] **`SmcChartSvg` (`sparkline-svg.tsx`):** Renderiza `paint.boxes` (FVG / OB reales escalados al dominio real de precios), `paint.band` (`high/low/eq`), `reading.entry` y `reading.level`. Cuando `paint.boxes` está vacío, **no dibuja ninguna caja `FVG ZONE` falsa**.
+- [x] **`ShareReceiptModal` (`share-receipt-modal.tsx`):**
+  - Reemplazada la onda `Math.sin` por trayectoria real o recta limpia `Sealed → Expiry` sin ondas inventadas.
+  - Reemplazado el pseudo-QR 7×7 por un **QR real escaneable** (`qrcode` + SVG) apuntando a `explorerTx(call.tx)`.
+- [x] **Atribución unificada:** Corregido `"Data by Coingecko API"` → **`"Data by CoinGecko API"`** en toda la app móvil y tests.
 
-#### C.5 Sincronización de Follows + Push y Decisión sobre Android Widget (`mobile/`)
-- **Follows & Push:** Sincronizar el botón `★` de `Tape` y `Brief` con `social` cuando haya wallet conectada (con opt-in de notificaciones claro). Añadir notificaciones locales programadas al vencimiento de un call abierto como respaldo inmediato cuando el dispositivo no tenga token EAS remoto.
-- **Android Widget:** *(Ver Decisión Abierta 2)* Implementar widget real de Home Screen con `react-native-android-widget` mostrando Weekend Gap líder + calls abiertos, **o** remover el switch `ON/OFF` falso y dejar claro si es solo una vista previa o un widget nativo real.
-- **Seeker Native Polish (si Fase A–C.4 cierra antes del 12 dic):**
-  - Integrar resolución de dominios **`.skr`** (`seeker-domains`) en `Ranks` y `Me`.
-  - Mostrar badge **Seeker Verified** mediante verificación de **Seeker Genesis Token (SGT)** (`seeker-genesis-token`).
+#### C.5 Sincronización de Follows + Push, Limpieza de Widget y Seeker Native Polish (`api-rs` + `mobile/`) — ✅
+- [x] **Follows & Push:** Hook compartido `useFollowSync` sincronizando `★` en `Tape`, `Brief` y `FollowFeature` con `social`, más notificaciones locales programadas al vencimiento del call como respaldo inmediato.
+- [x] **Android Widget (Decisión Abierta #2):** Retirado el switch simulado `ON/OFF` y el modal de preview (`android-widget-modal.tsx`) de `Me` para mantener 0 features simuladas.
+- [x] **Seeker Native Polish (Decisión Abierta #4):**
+  - Resolución de dominios **`.skr`** (`@solana-mobile/skr-domain`, `useSkrDomain` / `useSkrDomains`) en `Ranks` y `Me` junto a la dirección truncada.
+  - Verificación server-side de **Seeker Genesis Token (SGT)** (`api-rs/src/seeker.rs`, `POST /seeker/nonce`, `POST /seeker/verify`, `GET /seeker/status`) con SIWS + inspección Token-2022 y badge **Seeker Verified** en `Me` y `Ranks`.
 
 ---
 

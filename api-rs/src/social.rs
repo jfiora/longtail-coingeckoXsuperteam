@@ -101,6 +101,16 @@ CREATE TABLE IF NOT EXISTS social_follows (\
 CREATE TABLE IF NOT EXISTS social_signals (\
     asset TEXT PRIMARY KEY,\
     side TEXT NOT NULL\
+);\
+CREATE TABLE IF NOT EXISTS social_siws_nonces (\
+    nonce TEXT PRIMARY KEY,\
+    payload TEXT NOT NULL,\
+    expires_at TEXT NOT NULL\
+);\
+CREATE TABLE IF NOT EXISTS social_seeker_verified (\
+    address TEXT PRIMARY KEY,\
+    mint_address TEXT NOT NULL,\
+    verified_at TEXT NOT NULL\
 );";
 
 #[derive(Clone)]
@@ -209,6 +219,26 @@ trait CallStore: Send + Sync {
         asset: &'a str,
         side: &'a str,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
+    fn store_siws_nonce<'a>(
+        &'a self,
+        nonce: &'a str,
+        payload_json: &'a str,
+        expires_at: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+    fn consume_siws_nonce<'a>(
+        &'a self,
+        nonce: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, StoreError>>;
+    fn save_seeker_verified<'a>(
+        &'a self,
+        address: &'a str,
+        mint_address: &'a str,
+        verified_at: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
+    fn seeker_verified_at<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, StoreError>>;
 }
 
 trait Signals: Send + Sync {
@@ -254,6 +284,14 @@ impl Quotes for CgQuotes {
         at_ms: i64,
     ) -> BoxFuture<'a, Option<resolve::Quote>> {
         Box::pin(async move {
+            if kind != "rwa" && crate::token_check::valid_solana_mint(asset) {
+                let path = format!("/onchain/networks/solana/tokens/{asset}");
+                if let Ok(body) = self.cg.get(&path, Duration::from_secs(30)).await
+                    && let Some(quote) = resolve::quote_from_onchain_token(body.as_ref(), self.cg.now_ms(), at_ms)
+                {
+                    return Some(quote);
+                }
+            }
             let path = resolve::chart_path(asset, kind)?;
             let body = self.cg.get(&path, Duration::from_secs(30)).await.ok()?;
             resolve::quote_from_chart(kind, body.as_ref(), at_ms)
@@ -317,6 +355,7 @@ pub struct Social {
     quotes: Arc<dyn Quotes>,
     signals: Arc<dyn Signals>,
     pusher: Arc<dyn Push>,
+    sgt: Arc<dyn crate::seeker::SgtLookup>,
     limiter: Mutex<Limiter>,
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
     max_hits: u32,
@@ -330,6 +369,7 @@ impl Social {
             quotes: Arc::new(CgQuotes { cg: Cg::live() }),
             signals: Arc::new(ScreenerSignals { cg: Cg::live() }),
             pusher: Arc::new(ExpoPush),
+            sgt: Arc::new(crate::seeker::MainnetSgtLookup::from_env()),
             limiter: Mutex::new(Limiter::new()),
             now: Arc::new(Timestamp::now),
             max_hits: max_hits.clamp(1, 600),
@@ -456,6 +496,9 @@ pub fn router(state: Arc<Social>) -> Router {
         .route("/feed", get(get_feed))
         .route("/leaderboard", get(get_leaderboard))
         .route("/push-token", post(post_push))
+        .route("/seeker/nonce", post(post_seeker_nonce))
+        .route("/seeker/verify", post(post_seeker_verify))
+        .route("/seeker/status", get(get_seeker_status))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(state)
 }
@@ -679,6 +722,196 @@ async fn post_push(
     match state.register_push(&body).await {
         Ok(()) => (StatusCode::CREATED, Json(json!({ "ok": true }))).into_response(),
         Err(reason) => reject(reason),
+    }
+}
+
+#[derive(Deserialize)]
+struct SeekerStatusQuery {
+    address: Option<String>,
+}
+
+async fn post_seeker_nonce(
+    State(state): State<Arc<Social>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    if !allow_ip(&state, peer, &headers) {
+        return reject(Reject::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests.",
+        ));
+    }
+    let domain = crate::env::var("SEEKER_SIWS_DOMAIN")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "macrostrategy.app".into());
+    let uri = crate::env::var("SEEKER_SIWS_URI")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("https://{domain}"));
+    let issued = crate::seeker::issue_siws(state.clock(), &domain, &uri);
+    let Ok(payload_json) = serde_json::to_string(&issued) else {
+        return reject(Reject::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not build challenge.",
+        ));
+    };
+    if state
+        .store
+        .store_siws_nonce(&issued.nonce, &payload_json, &issued.expiration_time)
+        .await
+        .is_err()
+    {
+        return reject(Reject::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The verification service is unavailable.",
+        ));
+    }
+    Json(issued).into_response()
+}
+
+async fn post_seeker_verify(
+    State(state): State<Arc<Social>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> axum::response::Response {
+    if !allow_ip(&state, peer, &headers) {
+        return reject(Reject::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests.",
+        ));
+    }
+    let Some(obj) = body.as_object() else {
+        return reject(Reject::bad("The payload is not valid."));
+    };
+    if obj.len() != 4
+        || !obj.contains_key("address")
+        || !obj.contains_key("nonce")
+        || !obj.contains_key("signature")
+        || !obj.contains_key("signedMessage")
+    {
+        return reject(Reject::bad("The payload is not valid."));
+    }
+    let Some(address) = obj["address"].as_str() else {
+        return reject(Reject::bad("Malformed address."));
+    };
+    let Some(nonce) = obj["nonce"].as_str() else {
+        return reject(Reject::bad("Malformed nonce."));
+    };
+    let Some(sig_arr) = obj["signature"].as_array() else {
+        return reject(Reject::bad("Malformed signature."));
+    };
+    let Some(msg_arr) = obj["signedMessage"].as_array() else {
+        return reject(Reject::bad("Malformed signed message."));
+    };
+    if decode_len(address, 32).is_err() {
+        return reject(Reject::bad("Malformed address."));
+    }
+    let signature: Option<Vec<u8>> = sig_arr
+        .iter()
+        .map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+        .collect();
+    let signed_message: Option<Vec<u8>> = msg_arr
+        .iter()
+        .map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+        .collect();
+    let (Some(signature), Some(signed_message)) = (signature, signed_message) else {
+        return reject(Reject::bad("Malformed signature payload."));
+    };
+
+    // 1. Consume nonce atomically before verifying signature or touching RPC.
+    let issued_raw = match state.store.consume_siws_nonce(nonce).await {
+        Ok(Some(raw)) => raw,
+        Ok(None) => return reject(Reject::bad("Invalid, reused, or expired nonce.")),
+        Err(_) => {
+            return reject(Reject::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The verification service is unavailable.",
+            ));
+        }
+    };
+    let Ok(issued) = serde_json::from_str::<crate::seeker::SiwsPayload>(&issued_raw) else {
+        return reject(Reject::bad("Invalid challenge."));
+    };
+
+    // 2. Verify Ed25519 signature bound strictly to `address` and server-issued payload.
+    if let Err(msg) = crate::seeker::verify_siws_signature(
+        &issued,
+        address,
+        &signature,
+        &signed_message,
+        state.clock(),
+    ) {
+        return reject(Reject::new(StatusCode::UNAUTHORIZED, msg));
+    }
+
+    // 3. Check on-chain Token-2022 Seeker Genesis Token for that verified address.
+    let mints = match state.sgt.mints_of(address).await {
+        Ok(mints) => mints,
+        Err(crate::seeker::SgtError::RpcUnavailable) => {
+            return reject(Reject::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Could not verify Seeker Genesis Token right now.",
+            ));
+        }
+    };
+    if mints.is_empty() {
+        return Json(json!({
+            "address": address,
+            "verified": false,
+            "mintAddresses": [],
+        }))
+        .into_response();
+    }
+    let now_iso = snapshots::iso(state.clock());
+    if state
+        .store
+        .save_seeker_verified(address, &mints[0], &now_iso)
+        .await
+        .is_err()
+    {
+        return reject(Reject::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The verification service is unavailable.",
+        ));
+    }
+    Json(json!({
+        "address": address,
+        "verified": true,
+        "verifiedAt": now_iso,
+        "mintAddresses": mints,
+    }))
+    .into_response()
+}
+
+async fn get_seeker_status(
+    State(state): State<Arc<Social>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(query): Query<SeekerStatusQuery>,
+) -> axum::response::Response {
+    if !allow_ip(&state, peer, &headers) {
+        return reject(Reject::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests.",
+        ));
+    }
+    let Some(address) = query.address.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return reject(Reject::bad("Missing address."));
+    };
+    if decode_len(address, 32).is_err() {
+        return reject(Reject::bad("Invalid address."));
+    }
+    match state.store.seeker_verified_at(address).await {
+        Ok(verified_at) => Json(json!({
+            "address": address,
+            "verified": verified_at.is_some(),
+            "verifiedAt": verified_at,
+        }))
+        .into_response(),
+        Err(_) => reject(Reject::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The verification service is unavailable.",
+        )),
     }
 }
 
@@ -1542,6 +1775,78 @@ impl CallStore for PgStore {
             Ok(())
         })
     }
+
+    fn store_siws_nonce<'a>(
+        &'a self,
+        nonce: &'a str,
+        payload_json: &'a str,
+        expires_at: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let client = self.client.lock().await;
+            client
+                .execute(
+                    "INSERT INTO social_siws_nonces (nonce, payload, expires_at) VALUES ($1, $2, $3)",
+                    &[&nonce, &payload_json, &expires_at],
+                )
+                .await
+                .map_err(|_| StoreError::Unavailable)?;
+            Ok(())
+        })
+    }
+
+    fn consume_siws_nonce<'a>(
+        &'a self,
+        nonce: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, StoreError>> {
+        Box::pin(async move {
+            let client = self.client.lock().await;
+            let row = client
+                .query_opt(
+                    "DELETE FROM social_siws_nonces WHERE nonce = $1 RETURNING payload",
+                    &[&nonce],
+                )
+                .await
+                .map_err(|_| StoreError::Unavailable)?;
+            Ok(row.map(|r| r.get(0)))
+        })
+    }
+
+    fn save_seeker_verified<'a>(
+        &'a self,
+        address: &'a str,
+        mint_address: &'a str,
+        verified_at: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let client = self.client.lock().await;
+            client
+                .execute(
+                    "INSERT INTO social_seeker_verified (address, mint_address, verified_at) VALUES ($1, $2, $3) ON CONFLICT (address) DO UPDATE SET mint_address = EXCLUDED.mint_address, verified_at = EXCLUDED.verified_at",
+                    &[&address, &mint_address, &verified_at],
+                )
+                .await
+                .map_err(|_| StoreError::Unavailable)?;
+            Ok(())
+        })
+    }
+
+    fn seeker_verified_at<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, StoreError>> {
+        Box::pin(async move {
+            let client = self.client.lock().await;
+            let row = client
+                .query_opt(
+                    "SELECT verified_at FROM social_seeker_verified WHERE address = $1",
+                    &[&address],
+                )
+                .await
+                .map_err(|_| StoreError::Unavailable)?;
+            Ok(row.map(|r| r.get(0)))
+        })
+    }
 }
 
 fn call_from_row(row: &tokio_postgres::Row) -> Call {
@@ -1630,6 +1935,19 @@ impl Push for QuietPush {
     }
 }
 
+#[cfg(test)]
+struct NoSgt;
+
+#[cfg(test)]
+impl crate::seeker::SgtLookup for NoSgt {
+    fn mints_of<'a>(
+        &'a self,
+        _address: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<String>, crate::seeker::SgtError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
 fn is_unique(err: &tokio_postgres::Error) -> bool {
     err.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION)
 }
@@ -1713,6 +2031,8 @@ mod tests {
         tokens: HashMap<String, String>,
         follows: HashSet<(String, String)>,
         signals: HashMap<String, String>,
+        siws_nonces: HashMap<String, String>,
+        seeker_verified: HashMap<String, String>,
     }
 
     impl CallStore for MemoryStore {
@@ -1894,6 +2214,56 @@ mod tests {
                 Ok(())
             })
         }
+
+        fn store_siws_nonce<'a>(
+            &'a self,
+            nonce: &'a str,
+            payload_json: &'a str,
+            _expires_at: &'a str,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            Box::pin(async move {
+                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .siws_nonces
+                    .insert(nonce.to_string(), payload_json.to_string());
+                Ok(())
+            })
+        }
+
+        fn consume_siws_nonce<'a>(
+            &'a self,
+            nonce: &'a str,
+        ) -> BoxFuture<'a, Result<Option<String>, StoreError>> {
+            Box::pin(async move {
+                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                Ok(guard.siws_nonces.remove(nonce))
+            })
+        }
+
+        fn save_seeker_verified<'a>(
+            &'a self,
+            address: &'a str,
+            _mint_address: &'a str,
+            verified_at: &'a str,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            Box::pin(async move {
+                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .seeker_verified
+                    .insert(address.to_string(), verified_at.to_string());
+                Ok(())
+            })
+        }
+
+        fn seeker_verified_at<'a>(
+            &'a self,
+            address: &'a str,
+        ) -> BoxFuture<'a, Result<Option<String>, StoreError>> {
+            Box::pin(async move {
+                let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                Ok(guard.seeker_verified.get(address).cloned())
+            })
+        }
     }
 
     struct ScriptChain {
@@ -1960,6 +2330,7 @@ mod tests {
             quotes: Arc::new(NoQuotes),
             signals: Arc::new(QuietSignals),
             pusher: Arc::new(QuietPush),
+            sgt: Arc::new(NoSgt),
             limiter: Mutex::new(Limiter::new()),
             now: Arc::new(move || now),
             max_hits,
@@ -2460,6 +2831,7 @@ mod tests {
             }),
             signals: Arc::new(QuietSignals),
             pusher: Arc::new(QuietPush),
+            sgt: Arc::new(NoSgt),
             limiter: Mutex::new(Limiter::new()),
             now: Arc::new(move || now),
             max_hits: 30,
@@ -2649,6 +3021,7 @@ mod tests {
             quotes: Arc::new(NoQuotes),
             signals: signals.clone(),
             pusher: pushes.clone(),
+            sgt: Arc::new(NoSgt),
             limiter: Mutex::new(Limiter::new()),
             now: Arc::new(move || now),
             max_hits: 10,
@@ -2867,6 +3240,7 @@ mod tests {
             }),
             signals: Arc::new(QuietSignals),
             pusher: Arc::new(QuietPush),
+            sgt: Arc::new(NoSgt),
             limiter: Mutex::new(Limiter::new()),
             now: Arc::new(move || now),
             max_hits: 10,
@@ -2889,6 +3263,7 @@ mod tests {
             quotes: state.quotes.clone(),
             signals: state.signals.clone(),
             pusher: state.pusher.clone(),
+            sgt: state.sgt.clone(),
             limiter: Mutex::new(Limiter::new()),
             now: Arc::new(move || resolve_now),
             max_hits: 10,
@@ -3025,6 +3400,7 @@ mod tests {
             }),
             signals: Arc::new(QuietSignals),
             pusher: pushes.clone(),
+            sgt: Arc::new(NoSgt),
             limiter: Mutex::new(Limiter::new()),
             now: Arc::new(move || resolve_now),
             max_hits: 10,
@@ -3036,5 +3412,107 @@ mod tests {
         assert!(sent[0].1.contains("15m"));
         assert!(sent[0].1.contains("CONFIRMED"));
         assert!(sent[0].1.contains("Tap to reveal stamp"));
+    }
+
+    struct FixedSgt(Result<Vec<String>, crate::seeker::SgtError>);
+
+    impl crate::seeker::SgtLookup for FixedSgt {
+        fn mints_of<'a>(
+            &'a self,
+            _address: &'a str,
+        ) -> BoxFuture<'a, Result<Vec<String>, crate::seeker::SgtError>> {
+            let res = self.0.clone();
+            Box::pin(async move { res })
+        }
+    }
+
+    #[tokio::test]
+    async fn seeker_siws_and_sgt_verification_persists_status_and_consumes_nonce() {
+        let kp = wallet();
+        let addr = address_of(&kp);
+        let now = fixed_now();
+        let state = Arc::new(Social {
+            store: Arc::new(MemoryStore::default()),
+            chain: Arc::new(ScriptChain {
+                inner: Mutex::new(good_script(&addr, "247macro:v1:unused")),
+            }),
+            quotes: Arc::new(NoQuotes),
+            signals: Arc::new(QuietSignals),
+            pusher: Arc::new(QuietPush),
+            sgt: Arc::new(FixedSgt(Ok(vec!["SgtMint111111111111111111111111111111111111".into()]))),
+            limiter: Mutex::new(Limiter::new()),
+            now: Arc::new(move || now),
+            max_hits: 20,
+        });
+        let running = serve(state).await;
+        let client = reqwest::Client::new();
+
+        let before: Value = client
+            .get(format!("{}/seeker/status?address={addr}", running.base))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(before["verified"], false);
+
+        let nonce_res = client
+            .post(format!("{}/seeker/nonce", running.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(nonce_res.status(), StatusCode::OK);
+        let issued: crate::seeker::SiwsPayload = nonce_res.json().await.unwrap();
+        assert_eq!(issued.chain_id, "solana:mainnet");
+
+        let msg = format!(
+            "{} wants you to sign in with your Solana account:\n{}\n\n{}\n\nURI: {}\nVersion: {}\nChain ID: {}\nNonce: {}\nIssued At: {}\nExpiration Time: {}",
+            issued.domain,
+            addr,
+            issued.statement,
+            issued.uri,
+            issued.version,
+            issued.chain_id,
+            issued.nonce,
+            issued.issued_at,
+            issued.expiration_time
+        );
+        let sig = kp.sign(msg.as_bytes()).to_bytes();
+        let verify_body = json!({
+            "address": addr,
+            "nonce": issued.nonce,
+            "signature": sig.to_vec(),
+            "signedMessage": msg.as_bytes().to_vec(),
+        });
+
+        let verify_res = client
+            .post(format!("{}/seeker/verify", running.base))
+            .json(&verify_body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(verify_res.status(), StatusCode::OK);
+        let verified_json: Value = verify_res.json().await.unwrap();
+        assert_eq!(verified_json["verified"], true);
+
+        // Replaying the same nonce must fail with 400
+        let replay = client
+            .post(format!("{}/seeker/verify", running.base))
+            .json(&verify_body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+
+        let after: Value = client
+            .get(format!("{}/seeker/status?address={addr}", running.base))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(after["verified"], true);
     }
 }

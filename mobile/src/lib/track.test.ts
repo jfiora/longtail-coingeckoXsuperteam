@@ -36,7 +36,7 @@ test('a resolved card cites the call and the attribution, with no betting words'
   assert.equal(lines[2], 'Confirmed')
   assert.match(lines[3], /100/)
   assert.match(lines[4], /110/)
-  assert.ok(lines.includes('Data by Coingecko API'))
+  assert.ok(lines.includes('Data by CoinGecko API'))
   assert.ok(lines.some((line) => line.startsWith('Not financial advice')))
   const text = lines.join(' ')
   for (const word of ['Bet', 'Win', 'Loss', 'Long', 'Short']) {

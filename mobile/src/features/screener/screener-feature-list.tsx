@@ -21,9 +21,9 @@ import {
   DEVICE_FOLLOWS,
   followSnapshot,
   listFollowed,
-  saveFollowed,
   subscribeFollows,
 } from '@/features/follow/data-access/follow-store'
+import { useFollowSync } from '@/features/follow/use-follow-sync'
 import { ellipsify } from '@/features/wallet/util/ellipsify'
 import type { ScreenerRow, SessionAsset, Universe } from '@/lib/api-types'
 import { updatedAgo } from '@/lib/api-cache'
@@ -88,6 +88,7 @@ export function ScreenerFeatureList() {
   const screener = useScreener('all')
   const sessionDesk = useSessionDesk()
   const followVersion = useSyncExternalStore(subscribeFollows, followSnapshot, followSnapshot)
+  const { toggleFollow } = useFollowSync()
 
   const followedSet = useMemo(() => {
     const ids = account ? [...listFollowed(address), ...listFollowed(DEVICE_FOLLOWS)] : listFollowed(DEVICE_FOLLOWS)
@@ -174,8 +175,7 @@ export function ScreenerFeatureList() {
 
   function handleToggleStar(row: ScreenerRow) {
     const isFav = followedSet.has(row.id)
-    saveFollowed(address, row.id, !isFav)
-    void Haptics.selectionAsync()
+    void toggleFollow(row.id, !isFav, { registerPush: false })
   }
 
   const header = (

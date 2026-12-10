@@ -257,6 +257,26 @@ async fn insights_route(State(state): State<Arc<AppState>>, Query(params): Query
     }
 }
 
+async fn token_check_route(State(state): State<Arc<AppState>>, Query(params): Query<Params>) -> Response {
+    if let Some(mint) = params.get("mint") {
+        return match crate::token_check::load_token_check(&state.cg, mint).await {
+            Ok(body) => Json(body).into_response(),
+            Err(error) => api_error(error),
+        };
+    }
+    if let Some(raw_q) = params.get("q") {
+        return match crate::catalog::search_catalog(&state.cg, raw_q).await {
+            Ok(body) => Json(body).into_response(),
+            Err(error) => api_error(error),
+        };
+    }
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "message": "Provide mint=<solana-address> or q=<query>." })),
+    )
+        .into_response()
+}
+
 async fn refresh_screener(state: &Arc<AppState>, universe: Universe) {
     let key = universe.as_str();
     if !state.screener_refreshing.lock().unwrap().insert(key) {
@@ -561,6 +581,7 @@ fn routes(state: Arc<AppState>) -> Router {
         .route("/news", get(news))
         .route("/community", get(community))
         .route("/tape", get(tape))
+        .route("/token-check", get(token_check_route))
         .route("/weekend", get(weekend))
         .fallback(not_found)
         .layer(middleware::from_fn(only_get_head))
@@ -665,10 +686,24 @@ mod phase2_http_tests {
         let feed_json: Value = feed_res.json().await.unwrap();
         assert_eq!(feed_json["setups"][0]["id"], "bitcoin");
 
-        for path in ["/screener", "/insights", "/feed.json", "/catalog"] {
+        for path in ["/screener", "/insights", "/feed.json", "/catalog", "/token-check"] {
             let post = client.post(format!("{base}{path}")).send().await.unwrap();
             assert_eq!(post.status(), 405, "POST {path} must be 405");
         }
+
+        assert_eq!(client.get(format!("{base}/token-check")).send().await.unwrap().status(), 400);
+        assert_eq!(client.get(format!("{base}/token-check?mint=not-base58")).send().await.unwrap().status(), 400);
+        let tc_search = client.get(format!("{base}/token-check?q=chainlink")).send().await.unwrap();
+        assert_eq!(tc_search.status(), 200);
+        let tc_search_json: Value = tc_search.json().await.unwrap();
+        assert_eq!(tc_search_json["cryptos"][0]["id"], "chainlink");
+
+        let empty_mint = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+        let tc_res = client.get(format!("{base}/token-check?mint={empty_mint}")).send().await.unwrap();
+        assert_eq!(tc_res.status(), 200);
+        let tc_json: Value = tc_res.json().await.unwrap();
+        assert_eq!(tc_json["grade"], "F");
+        assert!(tc_json["liquidityUsd"].is_null());
 
         server.abort();
     }

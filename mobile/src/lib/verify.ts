@@ -75,6 +75,7 @@ export async function sha256Hex(input: string | Uint8Array): Promise<string> {
 }
 
 export const memoFor = (hash: string) => `247macro:v1:${hash}`
+export const memoV2For = (hash: string) => `247macro:v2:${hash}`
 
 // Public devnet endpoint (no key). Override with EXPO_PUBLIC_DEVNET_RPC.
 export const DEVNET_RPC = process.env.EXPO_PUBLIC_DEVNET_RPC || 'https://api.devnet.solana.com'

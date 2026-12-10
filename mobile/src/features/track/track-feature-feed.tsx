@@ -17,12 +17,12 @@ import {
   DEVICE_FOLLOWS,
   followSnapshot,
   listFollowed,
-  saveFollowed,
   subscribeFollows,
 } from '@/features/follow/data-access/follow-store'
+import { useFollowSync } from '@/features/follow/use-follow-sync'
 import { errorText, fetchJson, useScreener, useTape } from '@/features/screener/data-access/api-client'
 import { ScreenerUiError, ScreenerUiLoading } from '@/features/screener/ui/screener-ui-state'
-import type { NewsResponse, ScreenerRow } from '@/lib/api-types'
+import type { NewsResponse, ScreenerRow, TapeTimeframe } from '@/lib/api-types'
 import { pickDeck } from '@/lib/deck'
 import { moodLabel } from '@/lib/digest'
 import { EMPTY, compactUsd, reserveUsd, usd } from '@/lib/format'
@@ -42,13 +42,14 @@ export function TrackFeatureFeed() {
   const wallet = useMobileWallet()
   const account = wallet.account
   const address = account ? String(account.address) : ''
-  const writeScope = address || DEVICE_FOLLOWS
+  const { toggleFollow } = useFollowSync()
 
   const followVersion = useSyncExternalStore(subscribeFollows, followSnapshot, followSnapshot)
   const screener = useScreener('all')
   const immersive = useImmersiveBrief()
 
   const [activeIndex, setActiveIndex] = useState(0)
+  const [briefTf, setBriefTf] = useState<TapeTimeframe>('1d')
   const [showManageDrawer, setShowManageDrawer] = useState(false)
   const [showWalletModal, setShowWalletModal] = useState(false)
   const [pickerFilter, setPickerFilter] = useState<'rwa' | 'all'>('rwa')
@@ -71,7 +72,7 @@ export function TrackFeatureFeed() {
   const safeIndex = cards.length > 0 ? activeIndex % cards.length : 0
   const activeRow: ScreenerRow | null = cards[safeIndex] ?? null
 
-  const tape = useTape(activeRow ? tapePath(activeRow) : null)
+  const tape = useTape(activeRow ? tapePath(activeRow, briefTf) : null)
   const newsQuery = useQuery({
     queryKey: ['api', `/news?coin=${activeRow?.coinId ?? ''}`],
     enabled: immersive && Boolean(activeRow?.coinId),
@@ -121,14 +122,22 @@ export function TrackFeatureFeed() {
     return allRows
   }, [allRows, pickerFilter])
 
+  const validCandles = useMemo(
+    () => (tape.data?.candles ?? []).filter((c) => Number.isFinite(c.c) && c.c > 0),
+    [tape.data?.candles],
+  )
+  const candleTimes = useMemo(() => validCandles.map((c) => c.t), [validCandles])
   const candlePoints = useMemo(() => {
-    const closes = (tape.data?.candles ?? []).map((c) => c.c).filter((n) => Number.isFinite(n) && n > 0)
+    const closes = validCandles.map((c) => c.c)
     if (closes.length >= 2) return closes
     if (activeRow?.entry && activeRow.price) {
-      return [activeRow.entry, (activeRow.entry + activeRow.price) / 2, activeRow.price]
+      return [activeRow.entry, activeRow.price]
     }
-    return [1, 1.01, 1.005, 1.02]
-  }, [activeRow, tape.data?.candles])
+    if (activeRow?.price && activeRow.price > 0) {
+      return [activeRow.price, activeRow.price]
+    }
+    return []
+  }, [activeRow, validCandles])
 
   const paddedIdx = String(safeIndex + 1).padStart(2, '0')
   const paddedTotal = String(Math.max(1, cards.length)).padStart(2, '0')
@@ -251,9 +260,11 @@ export function TrackFeatureFeed() {
                   </View>
 
                   {/* 3. Full-Bleed Kinetic Sparkline Wave */}
-                  <View style={styles.waveBleed}>
-                    <WaveSparklineSvg height={78} points={candlePoints} />
-                  </View>
+                  {candlePoints.length >= 2 ? (
+                    <View style={styles.waveBleed}>
+                      <WaveSparklineSvg height={78} points={candlePoints} />
+                    </View>
+                  ) : null}
 
                   {/* 4. Unboxed Verdict Prose */}
                   <Text numberOfLines={2} style={styles.verdictProse}>
@@ -294,7 +305,7 @@ export function TrackFeatureFeed() {
                   </Pressable>
                   <Text style={styles.cardDisclaimer}>
                     {activeRow.universe === 'rwa' || activeRow.source === 'coingecko-spot' ? 'Proxy print · ' : ''}
-                    Data by Coingecko API · Not financial advice.
+                    Data by CoinGecko API · Not financial advice.
                   </Text>
                 </View>
               </Animated.View>
@@ -385,14 +396,36 @@ export function TrackFeatureFeed() {
                   </Text>
                 </View>
 
-                <SmcChartSvg
-                  dark
-                  fvgLabel="FVG ZONE"
-                  height={160}
-                  points={candlePoints}
-                  sweepLabel={tape.data?.reading?.level != null ? `LEVEL ${usd(tape.data.reading.level)}` : undefined}
-                  targetLabel={tape.data?.reading?.entry != null ? `ENTRY ${usd(tape.data.reading.entry)}` : undefined}
-                />
+                <View style={styles.tfRow}>
+                  {(['15m', '1h', '4h', '1d'] as const).map((item) => {
+                    const active = briefTf === item
+                    return (
+                      <Pressable
+                        key={item}
+                        onPress={() => setBriefTf(item)}
+                        style={[styles.tfChip, active ? styles.tfChipOn : styles.tfChipOff]}
+                      >
+                        <Text style={[styles.tfText, active ? styles.tfTextOn : styles.tfTextOff]}>{item}</Text>
+                      </Pressable>
+                    )
+                  })}
+                </View>
+
+                {candlePoints.length >= 2 ? (
+                  <SmcChartSvg
+                    candleTimes={candleTimes}
+                    dark
+                    entry={tape.data?.reading?.entry ?? activeRow.entry}
+                    height={160}
+                    level={tape.data?.reading?.level ?? activeRow.level}
+                    paint={tape.data?.reading?.paint}
+                    points={candlePoints}
+                  />
+                ) : (
+                  <Text style={styles.newsMuted}>
+                    No {briefTf} candle series available for ${activeRow.ticker}.
+                  </Text>
+                )}
               </View>
 
               {/* Setup Watch / Invalidation Box */}
@@ -492,7 +525,7 @@ export function TrackFeatureFeed() {
               ) : null}
               <View style={styles.immersiveSection}>
                 <Text style={styles.newsMuted}>
-                  Data by Coingecko API · Not financial advice. Market data for informational verification only.
+                  Data by CoinGecko API · Not financial advice. Market data for informational verification only.
                 </Text>
               </View>
             </ScrollView>
@@ -562,8 +595,7 @@ export function TrackFeatureFeed() {
                   <Pressable
                     key={row.id}
                     onPress={() => {
-                      saveFollowed(writeScope, row.id, !isPinned)
-                      void Haptics.selectionAsync()
+                      void toggleFollow(row.id, !isPinned, { registerPush: false })
                     }}
                     style={styles.drawerRow}
                   >
@@ -589,7 +621,7 @@ export function TrackFeatureFeed() {
               })}
               <View style={styles.immersiveSection}>
                 <Text style={styles.newsMuted}>
-                  Data by Coingecko API · Not financial advice. Market data for informational verification only.
+                  Data by CoinGecko API · Not financial advice. Market data for informational verification only.
                 </Text>
               </View>
             </ScrollView>
@@ -885,6 +917,19 @@ const styles = StyleSheet.create({
   },
   telemetryHead: { alignItems: 'baseline', flexDirection: 'row', justifyContent: 'space-between' },
   telemetryKicker: { color: brand.roseNeg, fontFamily: fonts.monoBold, fontSize: 11, letterSpacing: 1.8 },
+  tfChip: {
+    alignItems: 'center',
+    borderRadius: radii.full,
+    borderWidth: 1,
+    flex: 1,
+    paddingVertical: 6,
+  },
+  tfChipOff: { backgroundColor: 'rgba(255,255,255,0.08)', borderColor: 'rgba(255,255,255,0.16)' },
+  tfChipOn: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
+  tfRow: { flexDirection: 'row', gap: 6, marginTop: 4 },
+  tfText: { fontFamily: fonts.monoBold, fontSize: 11.5 },
+  tfTextOff: { color: 'rgba(255,255,255,0.8)' },
+  tfTextOn: { color: '#7A0016' },
   tickBar: { borderRadius: 999, height: 3 },
   tickBarOff: { backgroundColor: 'rgba(255,255,255,0.28)', width: 12 },
   tickBarOn: { backgroundColor: '#FFFFFF', width: 34 },

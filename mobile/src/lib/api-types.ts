@@ -1,6 +1,7 @@
 // Response shapes of api-rs (GET /screener, /tape, /weekend). Mirrors web/src/lib/api.ts, crypto.ts and data.ts.
 
 export type Side = 'long' | 'short'
+export type TapeTimeframe = '15m' | '1h' | '4h' | '1d' | '1w' | '1M'
 
 export type Factors = {
   manipulation: number
@@ -8,6 +9,27 @@ export type Factors = {
   zone: number
   poi: number
   volume: number
+}
+
+export type PaintBox = {
+  t: number
+  kind: string
+  side: string
+  top: number
+  bottom: number
+}
+
+export type PaintBand = {
+  high: number
+  low: number
+  eq: number
+}
+
+export type Paint = {
+  marks: { t: number; kind: string; side: string; price: number; score: number | null }[]
+  boxes: PaintBox[]
+  band: PaintBand | null
+  shadow?: { label: string; points: { bars: number; price: number; up: number; down: number }[]; note: string }
 }
 
 export type ConvictionSummary = {
@@ -39,6 +61,7 @@ export type ScreenerRow = {
   gapPct: number | null
   change24h: number | null
   side: Side | null
+  lean?: 'long' | 'short' | 'neutral'
   verdict: 'Long' | 'Short' | 'Wait'
   convictionLabel: string
   tapeScore: number
@@ -47,6 +70,7 @@ export type ScreenerRow = {
   factors: Factors
   entry: number | null
   level: number | null
+  atr?: number | null
   liquidityUsd: number | null
   volume24h: number | null
   marketCap: number | null
@@ -68,24 +92,84 @@ export type ScreenerResponse = {
 
 export type TapeReading = {
   side: Side | null
+  lean?: 'long' | 'short' | 'neutral'
   score: number
   factors: Factors
   line: string
   risk: string
   entry: number | null
   level: number | null
+  atr?: number | null
   candleTime: number | null
+  paint?: Paint
 }
 
 export type TapeBody = {
   address: string
   label: string
-  source: 'coingecko-onchain' | 'coingecko-spot'
-  tf: '1d' | '1w' | '1M'
+  source: 'coingecko-onchain' | 'coingecko-spot' | 'coingecko-rwa-proxy'
+  tf: TapeTimeframe
   step: number
   note: string
   candles: { t: number; o: number; h: number; l: number; c: number; v: number }[]
   reading: TapeReading
+}
+
+export type SafetyGrade = 'A' | 'B' | 'C' | 'D' | 'F'
+
+export type TokenCheckResponse = {
+  mint: string
+  assetId: string
+  coinId: string | null
+  found: boolean
+  symbol: string | null
+  name: string | null
+  image: string | null
+  priceUsd: number | null
+  priceChange24h: number | null
+  fdvUsd: number | null
+  marketCapUsd: number | null
+  volume24hUsd: number | null
+  liquidityUsd: number | null
+  poolAddress: string | null
+  poolPair: string | null
+  poolCreatedAt: string | null
+  poolAgeHours: number | null
+  buys24h: number | null
+  sells24h: number | null
+  buyers24h: number | null
+  sellers24h: number | null
+  holderCount: number | null
+  top10HolderPct: number | null
+  gtScore: number | null
+  mintAuthorityActive: boolean | null
+  freezeAuthorityActive: boolean | null
+  isHoneypot: boolean | null
+  grade: SafetyGrade
+  safetyScore: number
+  highRisk: boolean
+  reasons: string[]
+  fetchedAt: string
+  source: 'coingecko-onchain'
+}
+
+export type CatalogSearchCoin = {
+  id: string
+  ticker: string
+  name: string
+  image: string | null
+  price: number | null
+  change: number | null
+  category: string
+  marketCap: number | null
+  volume24h: number | null
+  change24h: number | null
+}
+
+export type CatalogSearchResponse = {
+  query: string
+  stocks: { id: string; ticker: string; name: string; kind: string; image: string | null }[]
+  cryptos: CatalogSearchCoin[]
 }
 
 export type NewsHeadline = {

@@ -2,18 +2,25 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  computeRangeBandPct,
   draftCall,
+  fetchAddressCalls,
   fetchCall,
   isDevnetRpc,
   memoForTerms,
+  memoV2ForTerms,
+  MIN_BAND_PCT,
   randomNonce,
   readStoredCall,
+  requestDevnetAirdrop,
+  resolutionRuleText,
   resultLabel,
   shownPrice,
   sideLabel,
   signedPayload,
   submitCall,
   termsJson,
+  v2CallRequest,
   waitForConfirmation,
   whenText,
   SocialError,
@@ -223,4 +230,94 @@ test('confirmation waits until devnet says confirmed', async () => {
     sleep: async () => {},
   })
   assert.equal(calls, 2)
+})
+
+test('horizons, range bandPct, and 1-sig Memo v2 match the social contract', async () => {
+  const band = computeRangeBandPct(100, 2.0, '15m')
+  assert.equal(band, 0.008)
+  assert.equal(computeRangeBandPct(100, 0.01, '15m'), MIN_BAND_PCT)
+
+  const terms = draftCall({
+    asset: 'solana',
+    side: 'range',
+    price: 133.25,
+    nowMs: at,
+    horizon: '15m',
+    bandPct: 0.008,
+  })
+  assert.ok(terms)
+  assert.equal(terms.expiresAt, '2026-12-05T18:15:00.000Z')
+  assert.equal(terms.horizon, '15m')
+  assert.equal(terms.bandPct, 0.008)
+  assert.equal(sideLabel('range'), 'Range')
+  assert.match(
+    resolutionRuleText({ side: 'range', horizon: '15m', price: 133.25, bandPct: 0.008 }),
+    /15m Range: Confirmed if expiry stays within ±0\.8% of \$133\.25/,
+  )
+
+  const memoV2 = await memoV2ForTerms(terms, {
+    nonce: '0123456789abcdef0123456789abcdef',
+    exp: 1764950700,
+    kind: 'crypto',
+    engine: 'long',
+  })
+  assert.match(memoV2, /^247macro:v2:[0-9a-f]{64}$/)
+
+  const req = v2CallRequest({
+    address: 'Wallet',
+    terms,
+    nonce: '0123456789abcdef0123456789abcdef',
+    exp: 1764950700,
+    tx: 'sig',
+    kind: 'crypto',
+    engine: 'long',
+  })
+  assert.equal(req.payload.v, 2)
+  assert.equal(req.payload.horizon, '15m')
+  assert.equal(req.payload.bandPct, 0.008)
+  assert.equal('signature' in req, false)
+})
+
+test('fetchAddressCalls reads range and horizon fields and requestDevnetAirdrop rejects mainnet', async () => {
+  const list = await fetchAddressCalls(
+    'http://social.test',
+    'Wallet',
+    'all',
+    (async () =>
+      new Response(
+        JSON.stringify({
+          calls: [
+            {
+              id: 'ef'.repeat(16),
+              address: 'Wallet',
+              asset: 'solana',
+              side: 'range',
+              price: 133.25,
+              at: '2026-12-05T18:00:00.000Z',
+              expiresAt: '2026-12-05T18:15:00.000Z',
+              tx: 'sig',
+              memo: '247macro:v2:' + '0'.repeat(64),
+              kind: 'crypto',
+              horizon: '15m',
+              bandPct: 0.008,
+              result: null,
+              resolvePrice: null,
+              resolveProxy: false,
+              cluster: 'devnet',
+              paper: true,
+            },
+          ],
+        }),
+        { status: 200 },
+      )) as typeof fetch,
+  )
+  assert.equal(list.length, 1)
+  assert.equal(list[0].side, 'range')
+  assert.equal(list[0].horizon, '15m')
+  assert.equal(list[0].bandPct, 0.008)
+
+  await assert.rejects(
+    () => requestDevnetAirdrop({ rpcUrl: 'https://api.mainnet-beta.solana.com', address: 'Wallet' }),
+    /devnet only/i,
+  )
 })

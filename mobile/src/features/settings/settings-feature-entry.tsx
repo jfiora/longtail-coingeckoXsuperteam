@@ -10,17 +10,19 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { listSavedCalls } from '@/features/call/data-access/social-client'
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
-import { AndroidWidgetModal } from '@/features/design/ui/android-widget-modal'
 import { ChairmanFlame } from '@/features/design/ui/chairman-flame'
 import { CyberDotsBackdrop, DaylightCard, PhantomMark, SheenSweep } from '@/features/design/ui/macro-brand-lockup'
 import { ShareReceiptModal } from '@/features/design/ui/share-receipt-modal'
 import { WinRateRingSvg } from '@/features/design/ui/sparkline-svg'
 import { WalletConnectModal } from '@/features/design/ui/wallet-connect-modal'
 import { useScreener } from '@/features/screener/data-access/api-client'
+import { useSeekerStatus, useVerifySeeker } from '@/features/seeker/use-seeker-sgt'
+import { useSkrDomain } from '@/features/seeker/use-skr-domain'
 import { ShellUiThemeSwitcher } from '@/features/shell/ui/shell-ui-theme-switcher'
 import { useGetBalance } from '@/features/wallet/data-access/use-get-balance'
 import { ellipsify } from '@/features/wallet/util/ellipsify'
-import { fetchCall, resultLabel, sideLabel, type StoredCall } from '@/lib/call'
+import { formatError } from '@/features/wallet/util/format-error'
+import { computeCallDelta, fetchAddressCalls, fetchCall, resultLabel, sideLabel, type StoredCall } from '@/lib/call'
 import { SOCIAL_BASE_URL } from '@/lib/config'
 import { EMPTY, signed } from '@/lib/format'
 import { fetchBoard, fetchFeed } from '@/lib/track'
@@ -39,10 +41,11 @@ function WalletSubBalance({ address, addressLabel }: { address: Address; address
 }
 
 /**
- * Me (Profile & Wallet Settings) Screen adapted from MeView.tsx (100% English):
- * Sticky header with Chairman Flame (stamp), wallet handle + verified badge, Wallet status pill,
- * 2-tab switcher (Overview / Wallet & Settings), Animated Win-Rate Ring, Top Sealed Call,
- * Recent Sealed Receipts, dedicated Wallet card, Preferences, and Android PnL Widget Preview.
+ * Me (Profile & Wallet Settings) Screen (Phase C.5):
+ * - Displays reverse-resolved `.skr` domain beside truncated wallet address
+ * - Server-verified Seeker Genesis Token (SGT) badge + SIWS verification action
+ * - Full wallet call history recovered from `GET /calls?address=`
+ * - Zero simulated toggles or mock widgets
  */
 export function SettingsFeatureEntry() {
   const insets = useSafeAreaInsets()
@@ -54,14 +57,17 @@ export function SettingsFeatureEntry() {
 
   const [section, setSection] = useState<'overview' | 'settings'>('overview')
   const [showWalletModal, setShowWalletModal] = useState(false)
-  const [showWidgetModal, setShowWidgetModal] = useState(false)
   const [shareCall, setShareCall] = useState<StoredCall | null>(null)
-  const [widgetEnabled, setWidgetEnabled] = useState(true)
+  const [sgtMessage, setSgtMessage] = useState<string | null>(null)
 
   const appName = Constants.expoConfig?.name ?? 'MacroStrategy'
   const appVersion = packageJson.version
   const screener = useScreener('all')
   const socialEnabled = SOCIAL_BASE_URL != null
+
+  const skrDomain = useSkrDomain(address)
+  const seekerStatus = useSeekerStatus(address)
+  const verifySeeker = useVerifySeeker()
 
   const board = useQuery({
     queryKey: ['social-board', SOCIAL_BASE_URL],
@@ -73,23 +79,31 @@ export function SettingsFeatureEntry() {
     enabled: socialEnabled,
     queryFn: () => fetchFeed(SOCIAL_BASE_URL as string),
   })
+  const addressCalls = useQuery({
+    queryKey: ['social-address-calls', SOCIAL_BASE_URL, address],
+    enabled: socialEnabled && Boolean(address),
+    queryFn: () => fetchAddressCalls(SOCIAL_BASE_URL as string, address, 'all'),
+  })
 
   const savedEntries = useMemo(() => (address ? listSavedCalls(address) : []), [address])
   const myCallsQueries = useQueries({
-    queries: savedEntries.map((entry) => ({
-      queryKey: ['social-call', SOCIAL_BASE_URL, entry.id],
-      enabled: socialEnabled,
-      queryFn: () => fetchCall(SOCIAL_BASE_URL as string, entry.id),
-    })),
+    queries: savedEntries
+      .filter((entry) => !(addressCalls.data ?? []).some((c) => c.id === entry.id))
+      .map((entry) => ({
+        queryKey: ['social-call', SOCIAL_BASE_URL, entry.id],
+        enabled: socialEnabled,
+        queryFn: () => fetchCall(SOCIAL_BASE_URL as string, entry.id),
+      })),
   })
 
   const myCalls = useMemo(() => {
+    const fromServer = addressCalls.data ?? []
     const fromQueries = myCallsQueries.map((q) => q.data).filter((c): c is StoredCall => Boolean(c))
     const fromFeed = (feed.data ?? []).filter((c) => address && c.address === address)
     const byId = new Map<string, StoredCall>()
-    for (const c of [...fromQueries, ...fromFeed]) byId.set(c.id, c)
-    return [...byId.values()]
-  }, [address, feed.data, myCallsQueries])
+    for (const c of [...fromServer, ...fromQueries, ...fromFeed]) byId.set(c.id, c)
+    return [...byId.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+  }, [address, addressCalls.data, feed.data, myCallsQueries])
 
   const myResolved = useMemo(() => myCalls.filter((c) => c.result != null), [myCalls])
   const myAuditor = useMemo(
@@ -112,13 +126,8 @@ export function SettingsFeatureEntry() {
   const bestCall = useMemo(() => {
     let best: { call: StoredCall; pnl: number } | null = null
     for (const c of myResolved) {
-      if (!c.price || !c.resolvePrice) continue
-      const pnl =
-        c.side === 'long'
-          ? ((c.resolvePrice - c.price) / c.price) * 100
-          : c.side === 'short'
-            ? -((c.resolvePrice - c.price) / c.price) * 100
-            : -Math.abs(((c.resolvePrice - c.price) / c.price) * 100)
+      const pnl = computeCallDelta(c, null)
+      if (pnl == null) continue
       if (!best || pnl > best.pnl) best = { call: c, pnl }
     }
     return best
@@ -132,6 +141,27 @@ export function SettingsFeatureEntry() {
     return map
   }, [screener.data])
 
+  const isSeekerVerified = seekerStatus.data?.verified === true
+  const displayHandle = address
+    ? skrDomain.data
+      ? `${skrDomain.data} · ${ellipsify(address, 4)}`
+      : ellipsify(address, 4)
+    : 'Guest Desk'
+
+  async function handleVerifySeeker() {
+    setSgtMessage(null)
+    try {
+      const res = await verifySeeker.mutateAsync()
+      if (res.verified) {
+        setSgtMessage('Seeker Genesis Token verified on Solana.')
+      } else {
+        setSgtMessage('No Seeker Genesis Token found in this wallet.')
+      }
+    } catch (err) {
+      setSgtMessage(formatError(err))
+    }
+  }
+
   return (
     <View style={styles.screen}>
       <CyberDotsBackdrop />
@@ -141,10 +171,19 @@ export function SettingsFeatureEntry() {
         <View style={styles.headerRow}>
           <View style={styles.headerLeft}>
             <ChairmanFlame size="md" variant="stamp" />
-            <View>
+            <View style={styles.headerIdentity}>
               <View style={styles.handleRow}>
-                <Text style={styles.headerTitle}>{address ? ellipsify(address, 4) : 'Guest Desk'}</Text>
-                {address ? <MaterialIcons color={colors.primary} name="verified" size={16} /> : null}
+                <Text numberOfLines={1} style={styles.headerTitle}>
+                  {displayHandle}
+                </Text>
+                {isSeekerVerified ? (
+                  <View style={styles.seekerBadge}>
+                    <MaterialIcons color="#FFFFFF" name="verified" size={12} />
+                    <Text style={styles.seekerBadgeText}>Seeker</Text>
+                  </View>
+                ) : address ? (
+                  <MaterialIcons color={colors.primary} name="verified" size={16} />
+                ) : null}
               </View>
               <Text style={styles.headerSub}>{myRank != null ? `Rank #${myRank}` : cluster.label} · Paper Audit</Text>
             </View>
@@ -223,7 +262,7 @@ export function SettingsFeatureEntry() {
                     <Text style={styles.bestPnl}>{signed(bestCall.pnl)}</Text>
                   </View>
                   <Text style={styles.bestMeta}>
-                    {sideLabel(bestCall.call.side)} · Memo {ellipsify(bestCall.call.tx, 4)}
+                    {sideLabel(bestCall.call.side)} · {bestCall.call.horizon} · Memo {ellipsify(bestCall.call.tx, 4)}
                   </Text>
                 </View>
 
@@ -245,20 +284,13 @@ export function SettingsFeatureEntry() {
                 <Text style={styles.emptyTitle}>No sealed theses for this wallet</Text>
                 <Text style={styles.emptySub}>
                   {account
-                    ? 'Seal a 1h paper thesis on any asset in Tape to build your verified onchain record.'
+                    ? 'Seal a 15m–24h paper thesis on any asset in Tape to build your verified onchain record.'
                     : 'Connect your Solana Mobile wallet to view your personal sealed theses.'}
                 </Text>
               </DaylightCard>
             ) : (
-              myResolved.slice(0, 5).map((call) => {
-                const pnl =
-                  call.price && call.resolvePrice
-                    ? call.side === 'long'
-                      ? ((call.resolvePrice - call.price) / call.price) * 100
-                      : call.side === 'short'
-                        ? -((call.resolvePrice - call.price) / call.price) * 100
-                        : -Math.abs(((call.resolvePrice - call.price) / call.price) * 100)
-                    : null
+              myResolved.slice(0, 8).map((call) => {
+                const pnl = computeCallDelta(call, null)
                 return (
                   <Pressable key={call.id} onPress={() => setShareCall(call)}>
                     <DaylightCard style={styles.receiptRow}>
@@ -267,14 +299,14 @@ export function SettingsFeatureEntry() {
                           ${call.asset.toUpperCase()} · {sideLabel(call.side)}
                         </Text>
                         <Text style={styles.receiptMeta}>
-                          {resultLabel(call.result).toUpperCase()} · {ellipsify(call.tx, 4)}
+                          {resultLabel(call.result).toUpperCase()} · {call.horizon} · {ellipsify(call.tx, 4)}
                         </Text>
                       </View>
                       <View style={styles.receiptRight}>
                         <Text
                           style={[
                             styles.receiptPnl,
-                            { color: pnl != null && pnl >= 0 ? colors.success : colors.primary },
+                            { color: call.result === 'win' ? colors.success : colors.primary },
                           ]}
                         >
                           {pnl != null ? signed(pnl) : EMPTY}
@@ -317,32 +349,45 @@ export function SettingsFeatureEntry() {
               </View>
             </DaylightCard>
 
-            {/* Preferences List */}
+            {/* Seeker Identity & Settings */}
             <DaylightCard style={styles.prefsCard}>
               <View style={styles.prefRow}>
                 <View style={styles.prefLeft}>
-                  <MaterialIcons color={colors.primary} name="widgets" size={19} />
-                  <Text style={styles.prefLabel}>Android PnL Widget</Text>
-                </View>
-                <View style={styles.prefActions}>
-                  <Pressable onPress={() => setShowWidgetModal(true)}>
-                    <Text style={styles.previewLink}>Preview</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setWidgetEnabled((v) => !v)}
-                    style={[styles.togglePill, widgetEnabled ? styles.toggleOn : styles.toggleOff]}
-                  >
-                    <Text
-                      style={[
-                        styles.toggleText,
-                        { color: widgetEnabled ? colors.onSuccessContainer : colors.onSurfaceVariant },
-                      ]}
-                    >
-                      {widgetEnabled ? 'ON' : 'OFF'}
+                  <MaterialIcons
+                    color={isSeekerVerified ? colors.success : colors.primary}
+                    name="verified-user"
+                    size={19}
+                  />
+                  <View style={styles.prefCol}>
+                    <Text style={styles.prefLabel}>Seeker Genesis Token (SGT)</Text>
+                    <Text style={styles.prefSub}>
+                      {isSeekerVerified
+                        ? 'Seeker Verified · Server-checked SGT'
+                        : skrDomain.data
+                          ? `Domain: ${skrDomain.data}`
+                          : 'Sign in to verify Seeker hardware ownership'}
                     </Text>
-                  </Pressable>
+                  </View>
                 </View>
+                {isSeekerVerified ? (
+                  <View style={styles.verifiedPill}>
+                    <Text style={styles.verifiedPillText}>VERIFIED</Text>
+                  </View>
+                ) : (
+                  <Pressable
+                    disabled={!account || !socialEnabled || verifySeeker.isPending}
+                    onPress={() => void handleVerifySeeker()}
+                    style={[
+                      styles.verifyBtn,
+                      !account || !socialEnabled || verifySeeker.isPending ? styles.disabled : null,
+                    ]}
+                  >
+                    <Text style={styles.verifyBtnText}>{verifySeeker.isPending ? 'Checking…' : 'Verify'}</Text>
+                  </Pressable>
+                )}
               </View>
+
+              {sgtMessage ? <Text style={styles.sgtMsg}>{sgtMessage}</Text> : null}
 
               <Pressable onPress={() => router.push('/settings/cluster')} style={[styles.prefRow, styles.prefBorder]}>
                 <View style={styles.prefLeft}>
@@ -361,19 +406,11 @@ export function SettingsFeatureEntry() {
         )}
 
         <Text style={styles.versionFooter}>
-          {`${appName} v${appVersion}`} · Data by Coingecko API · Not financial advice.
+          {`${appName} v${appVersion}`} · Data by CoinGecko API · Not financial advice.
         </Text>
       </ScrollView>
 
       <WalletConnectModal onClose={() => setShowWalletModal(false)} visible={showWalletModal} />
-
-      <AndroidWidgetModal
-        address={address}
-        calls={myCalls}
-        onClose={() => setShowWidgetModal(false)}
-        onSelectAsset={(assetId) => router.push({ pathname: '/screener/[id]', params: { id: assetId } })}
-        visible={showWidgetModal}
-      />
 
       <ShareReceiptModal
         call={shareCall}
@@ -407,14 +444,16 @@ const styles = StyleSheet.create({
   },
   cardBtnText: { color: '#FFFFFF', fontFamily: fonts.labelBold, fontSize: 12.5 },
   clusterSub: { color: colors.onSurfaceVariant, fontFamily: fonts.mono, fontSize: 11 },
+  disabled: { opacity: 0.45 },
   emptyCard: { alignItems: 'center', gap: 4, paddingVertical: 22 },
   emptySub: { color: colors.onSurfaceVariant, fontFamily: fonts.body, fontSize: 12.5, textAlign: 'center' },
   emptyTitle: { color: colors.onSurface, fontFamily: fonts.displaySemi, fontSize: 15.5 },
-  handleRow: { alignItems: 'center', flexDirection: 'row', gap: 5 },
-  headerLeft: { alignItems: 'center', flexDirection: 'row', gap: 10 },
-  headerRow: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
+  handleRow: { alignItems: 'center', flexDirection: 'row', gap: 6 },
+  headerIdentity: { flex: 1 },
+  headerLeft: { alignItems: 'center', flex: 1, flexDirection: 'row', gap: 10 },
+  headerRow: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
   headerSub: { color: colors.onSurfaceVariant, fontFamily: fonts.mono, fontSize: 11 },
-  headerTitle: { color: colors.onSurface, fontFamily: fonts.display, fontSize: 18 },
+  headerTitle: { color: colors.onSurface, flexShrink: 1, fontFamily: fonts.display, fontSize: 17 },
   heroCard: { alignItems: 'center', flexDirection: 'row', gap: 16, overflow: 'hidden', padding: 18 },
   heroHeadline: { color: colors.onSurface, fontFamily: fonts.display, fontSize: 20 },
   heroInfo: { flex: 1, gap: 3 },
@@ -427,14 +466,13 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   manageBtnText: { color: '#FFFFFF', fontFamily: fonts.labelBold, fontSize: 12 },
-  prefActions: { alignItems: 'center', flexDirection: 'row', gap: 10 },
   prefBorder: { borderTopColor: colors.hairline, borderTopWidth: 1, paddingTop: 12 },
+  prefCol: { flex: 1 },
   prefLabel: { color: colors.onSurface, fontFamily: fonts.labelBold, fontSize: 14 },
-  prefLeft: { alignItems: 'center', flexDirection: 'row', gap: 10 },
-  prefRow: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
+  prefLeft: { alignItems: 'center', flex: 1, flexDirection: 'row', gap: 10 },
+  prefRow: { alignItems: 'center', flexDirection: 'row', gap: 10, justifyContent: 'space-between' },
   prefSub: { color: colors.onSurfaceVariant, fontFamily: fonts.mono, fontSize: 10.5 },
   prefsCard: { gap: 12 },
-  previewLink: { color: colors.primary, fontFamily: fonts.monoBold, fontSize: 11.5 },
   receiptMeta: { color: colors.onSurfaceVariant, fontFamily: fonts.mono, fontSize: 10.5, marginTop: 2 },
   receiptPnl: { fontFamily: fonts.monoBold, fontSize: 14.5, fontVariant: ['tabular-nums'] },
   receiptRight: { alignItems: 'center', flexDirection: 'row', gap: 8 },
@@ -449,6 +487,17 @@ const styles = StyleSheet.create({
   sectionHead: { alignItems: 'baseline', flexDirection: 'row', justifyContent: 'space-between' },
   sectionHint: { color: colors.onSurfaceVariant, fontFamily: fonts.mono, fontSize: 10.5 },
   sectionTitle: { color: colors.onSurface, fontFamily: fonts.displaySemi, fontSize: 15.5 },
+  seekerBadge: {
+    alignItems: 'center',
+    backgroundColor: colors.success,
+    borderRadius: radii.full,
+    flexDirection: 'row',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  seekerBadgeText: { color: '#FFFFFF', fontFamily: fonts.monoBold, fontSize: 9.5 },
+  sgtMsg: { color: colors.onSurfaceVariant, fontFamily: fonts.mono, fontSize: 11 },
   stack: { gap: 12 },
   stickyHeader: {
     backgroundColor: 'rgba(255, 255, 255, 0.9)',
@@ -474,10 +523,20 @@ const styles = StyleSheet.create({
     gap: 4,
     padding: 4,
   },
-  toggleOff: { backgroundColor: colors.surfaceContainer },
-  toggleOn: { backgroundColor: colors.successContainer },
-  togglePill: { borderRadius: radii.full, paddingHorizontal: 10, paddingVertical: 3 },
-  toggleText: { fontFamily: fonts.monoBold, fontSize: 10.5 },
+  verifiedPill: {
+    backgroundColor: colors.successContainer,
+    borderRadius: radii.full,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  verifiedPillText: { color: colors.onSuccessContainer, fontFamily: fonts.monoBold, fontSize: 10 },
+  verifyBtn: {
+    backgroundColor: colors.primary,
+    borderRadius: radii.full,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+  },
+  verifyBtnText: { color: '#FFFFFF', fontFamily: fonts.labelBold, fontSize: 11.5 },
   versionFooter: {
     color: colors.onSurfaceVariant,
     fontFamily: fonts.mono,

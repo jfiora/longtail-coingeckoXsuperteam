@@ -17,7 +17,17 @@ import { ScreenerUiAttribution } from '@/features/screener/ui/screener-ui-attrib
 import { ScreenerUiBadge } from '@/features/screener/ui/screener-ui-badge'
 import { ScreenerUiError, ScreenerUiLoading } from '@/features/screener/ui/screener-ui-state'
 import { ellipsify } from '@/features/wallet/util/ellipsify'
-import { fetchCall, resultLabel, shownPrice, sideLabel, whenText, type StoredCall } from '@/lib/call'
+import {
+  computeCallDelta,
+  fetchAddressCalls,
+  fetchCall,
+  formatBandPct,
+  resultLabel,
+  shownPrice,
+  sideLabel,
+  whenText,
+  type StoredCall,
+} from '@/lib/call'
 import { SOCIAL_BASE_URL } from '@/lib/config'
 import { applyFeedFilters, moodLabel, newsTargets, opportunityRows } from '@/lib/digest'
 import { EMPTY, signed } from '@/lib/format'
@@ -54,19 +64,31 @@ export function FeedFeature() {
     queryFn: () => fetchFeed(SOCIAL_BASE_URL as string),
   })
 
-  const savedEntries = useMemo(() => (address ? listSavedCalls(address) : []), [address])
-  const myCallsQueries = useQueries({
-    queries: savedEntries.map((entry) => ({
-      queryKey: ['social-call', SOCIAL_BASE_URL, entry.id],
-      enabled: socialEnabled,
-      queryFn: () => fetchCall(SOCIAL_BASE_URL as string, entry.id),
-    })),
+  const addressCallsQuery = useQuery({
+    queryKey: ['social-address-calls', SOCIAL_BASE_URL, address],
+    enabled: socialEnabled && Boolean(address),
+    queryFn: () => fetchAddressCalls(SOCIAL_BASE_URL as string, address, 'all'),
   })
 
-  const myCalls = useMemo(
-    () => myCallsQueries.map((q) => q.data).filter((c): c is StoredCall => Boolean(c)),
-    [myCallsQueries],
-  )
+  const savedEntries = useMemo(() => (address ? listSavedCalls(address) : []), [address])
+  const myCallsQueries = useQueries({
+    queries: savedEntries
+      .filter((entry) => !(addressCallsQuery.data ?? []).some((c) => c.id === entry.id))
+      .map((entry) => ({
+        queryKey: ['social-call', SOCIAL_BASE_URL, entry.id],
+        enabled: socialEnabled,
+        queryFn: () => fetchCall(SOCIAL_BASE_URL as string, entry.id),
+      })),
+  })
+
+  const myCalls = useMemo(() => {
+    const byId = new Map<string, StoredCall>()
+    for (const c of addressCallsQuery.data ?? []) byId.set(c.id, c)
+    for (const q of myCallsQueries) {
+      if (q.data) byId.set(q.data.id, q.data)
+    }
+    return [...byId.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+  }, [addressCallsQuery.data, myCallsQueries])
   const myOpenCalls = useMemo(() => myCalls.filter((c) => c.result == null), [myCalls])
   const resolvedCalls = useMemo(() => feedQuery.data ?? [], [feedQuery.data])
   const featuredResolved = resolvedCalls[0] ?? null
@@ -105,6 +127,7 @@ export function FeedFeature() {
     void Promise.all([
       screener.refetch(),
       client.invalidateQueries({ queryKey: ['social-feed'] }),
+      client.invalidateQueries({ queryKey: ['social-address-calls'] }),
       client.invalidateQueries({ queryKey: ['social-call'] }),
     ]).finally(() => {
       setPulling(false)
@@ -170,14 +193,8 @@ export function FeedFeature() {
             {/* User's Open Calls */}
             {myOpenCalls.map((call) => {
               const mark = priceByAsset.get(call.asset) ?? null
-              const pnl =
-                call.price && mark
-                  ? call.side === 'long'
-                    ? ((mark - call.price) / call.price) * 100
-                    : call.side === 'short'
-                      ? -((mark - call.price) / call.price) * 100
-                      : -Math.abs(((mark - call.price) / call.price) * 100)
-                  : null
+              const pnl = computeCallDelta(call, mark)
+              const bandMeta = call.side === 'range' && call.bandPct ? ` ${formatBandPct(call.bandPct)}` : ''
               return (
                 <DaylightCard crimsonBorder key={call.id} style={styles.openCard}>
                   <View style={styles.openTop}>
@@ -185,9 +202,12 @@ export function FeedFeature() {
                       <View style={styles.liveDot} />
                       <Text style={styles.openTitle}>
                         ${call.asset.toUpperCase()} · {sideLabel(call.side)}
+                        {bandMeta}
                       </Text>
                     </View>
-                    <Text style={styles.openExpiry}>{whenText(call.expiresAt)}</Text>
+                    <Text style={styles.openExpiry}>
+                      {call.horizon.toUpperCase()} · {whenText(call.expiresAt)}
+                    </Text>
                   </View>
 
                   <View style={styles.pnlRow}>
@@ -226,7 +246,7 @@ export function FeedFeature() {
               <DaylightCard style={styles.emptyCard}>
                 <Text style={styles.emptyTitle}>No open theses sealed yet</Text>
                 <Text style={styles.emptySub}>
-                  Tap any asset on Tape or below to seal a 1h paper thesis on Solana Devnet.
+                  Tap any asset on Tape or below to seal a 15m–24h paper thesis on Solana Devnet.
                 </Text>
               </DaylightCard>
             ) : null}
@@ -402,19 +422,12 @@ export function FeedFeature() {
             ) : resolvedCalls.length === 0 ? (
               <DaylightCard style={styles.emptyCard}>
                 <Text style={styles.emptyTitle}>No resolved calls yet</Text>
-                <Text style={styles.emptySub}>Resolved 1h paper calls appear here automatically.</Text>
+                <Text style={styles.emptySub}>Resolved paper theses appear here automatically.</Text>
               </DaylightCard>
             ) : (
               resolvedCalls.map((call) => {
                 const isWin = call.result === 'win'
-                const pnl =
-                  call.price && call.resolvePrice
-                    ? call.side === 'long'
-                      ? ((call.resolvePrice - call.price) / call.price) * 100
-                      : call.side === 'short'
-                        ? -((call.resolvePrice - call.price) / call.price) * 100
-                        : -Math.abs(((call.resolvePrice - call.price) / call.price) * 100)
-                    : null
+                const pnl = computeCallDelta(call, null)
                 return (
                   <DaylightCard key={call.id} style={styles.historyRow}>
                     <Pressable onPress={() => setInspectCall(call)} style={styles.historyLeft}>

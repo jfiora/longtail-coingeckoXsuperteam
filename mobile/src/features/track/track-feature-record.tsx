@@ -9,6 +9,8 @@ import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { ChairmanFlame } from '@/features/design/ui/chairman-flame'
 import { CyberDotsBackdrop, DaylightCard, SheenSweep } from '@/features/design/ui/macro-brand-lockup'
 import { ScreenerUiError, ScreenerUiLoading } from '@/features/screener/ui/screener-ui-state'
+import { useSeekerStatus } from '@/features/seeker/use-seeker-sgt'
+import { useSkrDomain, useSkrDomains } from '@/features/seeker/use-skr-domain'
 import { ellipsify } from '@/features/wallet/util/ellipsify'
 import { SOCIAL_BASE_URL } from '@/lib/config'
 import { EMPTY } from '@/lib/format'
@@ -51,6 +53,10 @@ export function TrackFeatureRecord() {
 
   const engine = useMemo(() => board.data?.engine ?? { n: 0, hitRate: null }, [board.data?.engine])
   const auditors = useMemo(() => board.data?.auditors ?? [], [board.data?.auditors])
+  const auditorAddresses = useMemo(() => auditors.map((a) => a.address), [auditors])
+  const skrByAddress = useSkrDomains(auditorAddresses)
+  const mySkr = useSkrDomain(myAddress)
+  const mySeeker = useSeekerStatus(myAddress)
   const myAuditor = useMemo(
     () => (myAddress ? (auditors.find((a) => a.address === myAddress) ?? null) : null),
     [auditors, myAddress],
@@ -149,8 +155,13 @@ export function TrackFeatureRecord() {
           <SheenSweep />
           <View style={styles.spotlightHead}>
             <Text style={styles.spotlightHandle}>
-              {myAddress ? ellipsify(myAddress, 4) : 'Connect Wallet'} ·{' '}
-              {myRankIdx >= 0 ? `#${myRankIdx + 1}` : 'Unranked'}
+              {myAddress
+                ? mySkr.data
+                  ? `${mySkr.data} (${ellipsify(myAddress, 4)})`
+                  : ellipsify(myAddress, 4)
+                : 'Connect Wallet'}{' '}
+              · {myRankIdx >= 0 ? `#${myRankIdx + 1}` : 'Unranked'}
+              {mySeeker.data?.verified ? ' · Seeker' : ''}
             </Text>
             <Text style={styles.spotlightResolved}>{(feed.data ?? []).length} resolved calls</Text>
           </View>
@@ -205,7 +216,11 @@ export function TrackFeatureRecord() {
                       <View style={styles.rankIdentity}>
                         <View style={styles.rankNameLine}>
                           <Text numberOfLines={1} style={styles.rankAddress}>
-                            {row.isBot ? row.address : ellipsify(row.address, 5)}
+                            {row.isBot
+                              ? row.address
+                              : skrByAddress.get(row.address)
+                                ? `${skrByAddress.get(row.address)} · ${ellipsify(row.address, 4)}`
+                                : ellipsify(row.address, 5)}
                           </Text>
                           {row.isBot ? (
                             <View style={styles.botPill}>
@@ -246,7 +261,7 @@ export function TrackFeatureRecord() {
           </View>
         )}
 
-        <Text style={styles.footerText}>Data by Coingecko API · Paper theses · 0 Deletes</Text>
+        <Text style={styles.footerText}>Data by CoinGecko API · Paper theses · 0 Deletes</Text>
       </ScrollView>
     </View>
   )
