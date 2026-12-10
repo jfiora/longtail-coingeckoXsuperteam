@@ -5,7 +5,6 @@ import { ellipsify } from '@/features/wallet/util/ellipsify'
 import { sideLabel, type StoredCall } from '@/lib/call'
 import { EMPTY, signed } from '@/lib/format'
 import { colors, fonts, radii } from '@/theme/theme'
-import { ChairmanFlame } from './chairman-flame'
 import { MacroBrandLockup, SheenSweep } from './macro-brand-lockup'
 
 /**
@@ -34,8 +33,7 @@ export function AndroidWidgetModal({
 
           <View style={styles.header}>
             <View style={styles.brandRow}>
-              <ChairmanFlame orbit={false} size="sm" variant="wave" />
-              <MacroBrandLockup size="sm" />
+              <MacroBrandLockup size="sm" variant="wave" />
             </View>
 
             <View style={styles.headerRight}>

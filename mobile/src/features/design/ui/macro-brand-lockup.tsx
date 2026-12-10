@@ -12,66 +12,128 @@ import Animated, {
 import Svg, { Defs, Ellipse, LinearGradient, Path, Pattern, RadialGradient, Rect, Stop } from 'react-native-svg'
 
 import { brand, colors, fonts, radii } from '@/theme/theme'
+import { ChairmanFlame } from './chairman-flame'
 
 /**
- * Wordmark lockup: `MacroStrategy` + Bitcoin-orange `[M]` square badge.
+ * Stock-breakout `[M↗]` badge replacing the plain static square:
+ * combines rising stock bars with an `M` path whose right peak launches into an upward chart arrow.
+ */
+function StockTickerMBadge({
+  width,
+  height,
+  fill,
+  stroke,
+  arrowColor,
+}: {
+  width: number
+  height: number
+  fill: string
+  stroke: string
+  arrowColor: string
+}) {
+  return (
+    <Svg height={height} viewBox="0 0 28 22" width={width}>
+      <Rect fill={fill} height="20.5" rx="5" stroke={stroke} strokeWidth="1.2" width="26.5" x="0.75" y="0.75" />
+      {/* Mini rising stock bars */}
+      <Rect fill={arrowColor} height="4.5" opacity="0.55" rx="0.8" width="2.2" x="3.5" y="13.5" />
+      <Rect fill={brand.btcOrange} height="6.5" opacity="0.7" rx="0.8" width="2.2" x="7" y="11.5" />
+      {/* Bold M launching into upward stock breakout arrow */}
+      <Path
+        d="M6.2 16.5 V7.2 L12.2 13.6 L18.2 7.2 L22.2 4.6"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2.35"
+      />
+      <Path d="M18.2 7.2 V16.5" fill="none" stroke="#FFFFFF" strokeLinecap="round" strokeWidth="2.35" />
+      <Path
+        d="M18.8 4.4 L23.0 4.0 L22.5 8.2"
+        fill="none"
+        stroke={arrowColor}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2.1"
+      />
+    </Svg>
+  )
+}
+
+/**
+ * Chairman-first stock logo lockup:
+ * Prioritizes Chairman Flame in his obsidian stock-breakout crest alongside
+ * the `MacroStrategy` wordmark and rising-stock `[M↗]` ticker emblem.
  */
 export function MacroBrandLockup({
   size = 'md',
   dark = false,
   show8k = false,
+  withChairman = true,
+  variant = 'wave',
+  badgeBg,
+  subtitle,
+  subtitleColor,
 }: {
   size?: 'sm' | 'md' | 'lg'
   dark?: boolean
   show8k?: boolean
+  withChairman?: boolean
+  variant?: 'wave' | 'stamp'
+  badgeBg?: string
+  subtitle?: string
+  subtitleColor?: string
 }) {
-  const fontSize = size === 'sm' ? 15 : size === 'lg' ? 30 : 19
-  const lineHeight = size === 'sm' ? 18 : size === 'lg' ? 34 : 22
-  const badgeSize = size === 'sm' ? 15 : size === 'lg' ? 20 : 16
-  const badgeFont = size === 'sm' ? 8.5 : size === 'lg' ? 11 : 9
+  const fontSize = size === 'sm' ? 14.5 : size === 'lg' ? 26 : 17.5
+  const lineHeight = size === 'sm' ? 18 : size === 'lg' ? 30 : 21
+  const badgeW = size === 'sm' ? 20 : size === 'lg' ? 30 : 23
+  const badgeH = size === 'sm' ? 15 : size === 'lg' ? 23 : 18
   const textColor = dark ? brand.briefText : colors.onSurface
+  const resolvedBadgeBg = badgeBg ?? (dark ? brand.ember : brand.obsidianSplash)
+  const resolvedStroke = badgeBg ? 'rgba(255,255,255,0.28)' : brand.btcOrange
+  const resolvedArrow = badgeBg ? '#FFE45E' : brand.mintGlow
 
   return (
-    <View style={styles.lockupRow}>
-      <Text
-        style={{
-          color: textColor,
-          fontFamily: fonts.display,
-          fontSize,
-          letterSpacing: -0.4,
-          lineHeight,
-        }}
-      >
-        MacroStrategy
-      </Text>
-      <View
-        style={{
-          alignItems: 'center',
-          backgroundColor: size === 'lg' ? brand.btcOrange : brand.ember,
-          borderRadius: size === 'lg' ? 4 : 3,
-          height: badgeSize,
-          justifyContent: 'center',
-          marginTop: size === 'lg' ? -6 : -3,
-          width: badgeSize,
-        }}
-      >
-        <Text
-          style={{
-            color: '#FFFFFF',
-            fontFamily: fonts.monoBold,
-            fontSize: badgeFont,
-            includeFontPadding: false,
-            lineHeight: badgeFont + 2,
-          }}
-        >
-          M
-        </Text>
-      </View>
-      {show8k ? (
-        <View style={styles.form8kBadge}>
-          <Text style={styles.form8kText}>FORM 8-K</Text>
+    <View style={[styles.lockupWrap, size === 'sm' ? { gap: 6 } : { gap: 8 }]}>
+      {withChairman ? <ChairmanFlame crest orbit={false} size={size} variant={variant} withStocks /> : null}
+
+      <View style={styles.wordmarkCol}>
+        <View style={styles.lockupRow}>
+          <Text
+            adjustsFontSizeToFit
+            minimumFontScale={0.85}
+            numberOfLines={1}
+            style={{
+              color: textColor,
+              flexShrink: 1,
+              fontFamily: fonts.display,
+              fontSize,
+              letterSpacing: -0.5,
+              lineHeight,
+            }}
+          >
+            MacroStrategy
+          </Text>
+          <View style={{ marginTop: size === 'lg' ? -5 : -2 }}>
+            <StockTickerMBadge
+              arrowColor={resolvedArrow}
+              fill={resolvedBadgeBg}
+              height={badgeH}
+              stroke={resolvedStroke}
+              width={badgeW}
+            />
+          </View>
+          {show8k ? (
+            <View style={styles.form8kBadge}>
+              <Text style={styles.form8kText}>FORM 8-K</Text>
+            </View>
+          ) : null}
         </View>
-      ) : null}
+        {subtitle ? (
+          <Text numberOfLines={1} style={[styles.subtitleText, subtitleColor ? { color: subtitleColor } : null]}>
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
     </View>
   )
 }
@@ -337,7 +399,12 @@ const styles = StyleSheet.create({
   lockupRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 5,
+    gap: 6,
+  },
+  lockupWrap: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexShrink: 1,
   },
   sheenStrip: {
     backgroundColor: 'rgba(255, 255, 255, 0.35)',
@@ -345,5 +412,16 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
     width: 72,
+  },
+  subtitleText: {
+    color: colors.onSurfaceVariant,
+    fontFamily: fonts.mono,
+    fontSize: 10,
+    letterSpacing: 0.4,
+    marginTop: 2,
+  },
+  wordmarkCol: {
+    flexShrink: 1,
+    justifyContent: 'center',
   },
 })
