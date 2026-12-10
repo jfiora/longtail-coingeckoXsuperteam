@@ -84,7 +84,7 @@ export function SplashOverlay({ onFinish }: { onFinish: () => void }) {
           <Animated.View pointerEvents="none" style={[styles.dashedSeal, spinStyle]} />
 
           <Animated.View style={[styles.crest, crestStyle]}>
-            <ChairmanFlame orbit={false} size="lg" variant="stamp" />
+            <ChairmanFlame orbit={false} size="lg" variant="stamp" withStocks />
           </Animated.View>
         </View>
       </Pressable>

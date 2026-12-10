@@ -359,11 +359,7 @@ export function ScreenerFeatureList() {
       <View style={[styles.stickyHeader, { paddingTop: insets.top + 8 }]}>
         <View style={styles.headerTop}>
           <View style={styles.brandGroup}>
-            <ChairmanFlame orbit={false} size="md" variant="wave" />
-            <View>
-              <MacroBrandLockup size="md" />
-              <Text style={styles.syncLabel}>{syncedLabel}</Text>
-            </View>
+            <MacroBrandLockup size="md" subtitle={syncedLabel} variant="wave" />
           </View>
 
           <View style={styles.headerActions}>
@@ -526,7 +522,7 @@ export function ScreenerFeatureList() {
 }
 
 const styles = StyleSheet.create({
-  brandGroup: { alignItems: 'center', flexDirection: 'row', gap: 8 },
+  brandGroup: { alignItems: 'center', flexDirection: 'row', flexShrink: 1, marginRight: 8 },
   contentStack: { gap: 18, paddingBottom: 8, paddingTop: 14 },
   emptyCard: { alignItems: 'center', gap: 4, paddingVertical: 28 },
   emptySub: { color: colors.onSurfaceVariant, fontFamily: fonts.body, fontSize: 12.5 },
@@ -682,7 +678,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     zIndex: 20,
   },
-  syncLabel: { color: colors.onSurfaceVariant, fontFamily: fonts.body, fontSize: 11.5, marginTop: 2 },
   walletPill: {
     alignItems: 'center',
     borderRadius: 999,
