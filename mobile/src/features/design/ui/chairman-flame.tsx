@@ -12,17 +12,18 @@ import Animated, {
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polygon, RadialGradient, Rect, Stop } from 'react-native-svg'
 
 import { brand } from '@/theme/theme'
-import { RadialGlow } from './macro-brand-lockup'
 
 export interface ChairmanFlameProps {
   variant?: 'wave' | 'stamp'
   size?: 'sm' | 'md' | 'lg'
   orbit?: boolean
+  withStocks?: boolean
+  crest?: boolean
 }
 
 const SIZE_DIMS = {
   sm: { box: 32, svg: 28 },
-  md: { box: 44, svg: 40 },
+  md: { box: 46, svg: 42 },
   lg: { box: 80, svg: 76 },
 } as const
 
@@ -30,8 +31,15 @@ const SIZE_DIMS = {
  * "Chairman Flame" — MacroStrategy's animated Michael Saylor parody mascot.
  * Fuses a digital-energy flame character with glowing red laser eyes,
  * dark executive suit jacket, crisp white V-collar, and Bitcoin-orange power tie.
+ * When `withStocks` is enabled, frames him in front of rising stock candlesticks and a bullish breakout arrow.
  */
-export function ChairmanFlame({ variant = 'wave', size = 'md', orbit = true }: ChairmanFlameProps) {
+export function ChairmanFlame({
+  variant = 'wave',
+  size = 'md',
+  orbit = true,
+  withStocks = false,
+  crest = false,
+}: ChairmanFlameProps) {
   const uid = useId().replace(/:/g, '')
   const reduced = useReducedMotion()
   const isLaserFull = variant === 'stamp'
@@ -82,15 +90,43 @@ export function ChairmanFlame({ variant = 'wave', size = 'md', orbit = true }: C
   const suitGradId = `flameSuit-${uid}`
   const laserLeftId = `flameLaserL-${uid}`
   const laserRightId = `flameLaserR-${uid}`
+  const chartStrokeId = `flameChart-${uid}`
+  const auraId = `flameAura-${uid}`
+  const auraSize = dims.box * 1.45
+  const auraColor = isLaserFull ? brand.laserRed : brand.btcOrange
+  const auraOpacity = crest ? 0.42 : 0.55
+  const crestRadius = Math.round(dims.box * 0.3)
 
   return (
     <View
       accessibilityLabel="MacroStrategy Chairman Flame Mascot"
       accessibilityRole="image"
-      style={[styles.wrapper, { height: dims.box, width: dims.box }]}
+      style={[
+        styles.wrapper,
+        { height: dims.box, width: dims.box },
+        crest
+          ? [
+              styles.crestBox,
+              {
+                borderRadius: crestRadius,
+              },
+            ]
+          : null,
+      ]}
     >
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, auraStyle]}>
-        <RadialGlow color={isLaserFull ? brand.laserRed : brand.btcOrange} opacity={0.55} size={dims.box * 1.45} />
+        <View pointerEvents="none" style={{ height: auraSize, width: auraSize }}>
+          <Svg height="100%" viewBox="0 0 100 100" width="100%">
+            <Defs>
+              <RadialGradient cx="50%" cy="50%" id={auraId} r="50%">
+                <Stop offset="0%" stopColor={auraColor} stopOpacity={auraOpacity} />
+                <Stop offset="60%" stopColor={auraColor} stopOpacity={auraOpacity * 0.3} />
+                <Stop offset="100%" stopColor={auraColor} stopOpacity={0} />
+              </RadialGradient>
+            </Defs>
+            <Rect fill={`url(#${auraId})`} height="100" width="100" x="0" y="0" />
+          </Svg>
+        </View>
       </Animated.View>
 
       {orbit ? (
@@ -132,7 +168,71 @@ export function ChairmanFlame({ variant = 'wave', size = 'md', orbit = true }: C
               <Stop offset="22%" stopColor={brand.laserRed} stopOpacity="0.95" />
               <Stop offset="100%" stopColor={brand.laserRed} stopOpacity="0" />
             </LinearGradient>
+            <LinearGradient id={chartStrokeId} x1="0%" x2="100%" y1="100%" y2="0%">
+              <Stop offset="0%" stopColor={brand.btcOrange} />
+              <Stop offset="50%" stopColor={brand.goldCore} />
+              <Stop offset="100%" stopColor={brand.mintGlow} />
+            </LinearGradient>
           </Defs>
+
+          {/* Optional Stocks Candlestick + Bullish Breakout Layer */}
+          {withStocks ? (
+            <G>
+              {/* Left pullback & recovery candles */}
+              <Line stroke="#FF5266" strokeLinecap="round" strokeWidth="1.2" x1="7.5" x2="7.5" y1="36" y2="51" />
+              <Rect fill="#B81D2B" height="9" rx="1.2" width="4.2" x="5.4" y="39" />
+              <Line
+                stroke={brand.mintGlow}
+                strokeLinecap="round"
+                strokeWidth="1.2"
+                x1="13.5"
+                x2="13.5"
+                y1="29"
+                y2="46"
+              />
+              <Rect fill="#15803D" height="11" rx="1.2" width="4.2" x="11.4" y="33" />
+
+              {/* Right bullish breakout candles */}
+              <Line
+                stroke={brand.mintGlow}
+                strokeLinecap="round"
+                strokeWidth="1.2"
+                x1="50.5"
+                x2="50.5"
+                y1="20"
+                y2="40"
+              />
+              <Rect fill="#15803D" height="12" rx="1.2" width="4.2" x="48.4" y="24" />
+              <Line
+                stroke={brand.mintGlow}
+                strokeLinecap="round"
+                strokeWidth="1.3"
+                x1="56.5"
+                x2="56.5"
+                y1="12"
+                y2="33"
+              />
+              <Rect fill={brand.mintGlow} height="13" rx="1.2" width="4.4" x="54.3" y="16" />
+
+              {/* Ascending stock chart breakout line + arrowhead */}
+              <Path
+                d="M4 47 L13.5 39 L19 41 L49 21 L59 10"
+                fill="none"
+                stroke={`url(#${chartStrokeId})`}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2.1"
+              />
+              <Path
+                d="M53.5 10.2 L59.6 9.4 L58.8 15.5"
+                fill="none"
+                stroke={brand.mintGlow}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2.1"
+              />
+            </G>
+          ) : null}
 
           {/* Rising Digital-Energy Sparks */}
           <Circle cx="16" cy="13" fill={brand.btcOrange} opacity="0.88" r="2.1" />
@@ -248,6 +348,14 @@ export function ChairmanFlame({ variant = 'wave', size = 'md', orbit = true }: C
 
 const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
+  crestBox: {
+    backgroundColor: brand.obsidianSplash,
+    borderColor: 'rgba(247, 147, 26, 0.55)',
+    borderCurve: 'continuous',
+    borderWidth: 1.5,
+    boxShadow: '0 6px 16px rgba(18, 11, 13, 0.24)',
+    overflow: 'hidden',
+  },
   orbitRing: {
     borderColor: 'rgba(247, 147, 26, 0.5)',
     borderStyle: 'dashed',

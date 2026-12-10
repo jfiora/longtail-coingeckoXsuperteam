@@ -10,7 +10,7 @@ import { resultLabel, shownPrice, sideLabel, whenText, type StoredCall } from '@
 import { EMPTY, signed } from '@/lib/format'
 import { evidenceLines } from '@/lib/track'
 import { colors, fonts, radii, shareCardThemes, type ShareCardThemeId } from '@/theme/theme'
-import { GradientBackdrop, RadialGlow } from './macro-brand-lockup'
+import { GradientBackdrop, MacroBrandLockup, RadialGlow } from './macro-brand-lockup'
 import { WaveSparklineSvg } from './sparkline-svg'
 
 function buildMiniQrCells(seed: string): boolean[][] {
@@ -186,15 +186,14 @@ export function ShareReceiptModal({
               {/* 1. Masthead + Verdict Stamp */}
               <View style={[styles.cardHeader, { borderBottomColor: theme.hairline }]}>
                 <View style={styles.cardBrandCol}>
-                  <View style={styles.cardBrandRow}>
-                    <Text style={[styles.cardBrandName, { color: theme.textPrimary }]}>MacroStrategy</Text>
-                    <View style={[styles.brandMBox, { backgroundColor: theme.brandBlockBg }]}>
-                      <Text style={[styles.brandMText, { color: theme.brandBlockText }]}>M</Text>
-                    </View>
-                  </View>
-                  <Text style={[styles.filingMeta, { color: theme.textMuted }]}>
-                    VERIFY THE NOISE · SEAL THE THESIS
-                  </Text>
+                  <MacroBrandLockup
+                    badgeBg={theme.brandBlockBg}
+                    dark={!theme.isLight}
+                    size="md"
+                    subtitle="VERIFY THE NOISE · SEAL THE THESIS"
+                    subtitleColor={theme.textMuted}
+                    variant="stamp"
+                  />
                 </View>
 
                 <View style={[styles.stampBox, { borderColor: stampColor }]}>
@@ -330,14 +329,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
   },
-  brandMBox: {
-    alignItems: 'center',
-    borderRadius: 4,
-    height: 18,
-    justifyContent: 'center',
-    width: 18,
-  },
-  brandMText: { fontFamily: fonts.monoBold, fontSize: 10 },
   card: {
     borderCurve: 'continuous',
     borderRadius: 26,
@@ -349,14 +340,13 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   cardBrandCol: { flex: 1 },
-  cardBrandName: { fontFamily: fonts.display, fontSize: 20, letterSpacing: -0.5 },
-  cardBrandRow: { alignItems: 'center', flexDirection: 'row', gap: 6 },
   cardFlare: { position: 'absolute', right: -60, top: -60 },
   cardFooter: { alignItems: 'center', flexDirection: 'row', gap: 12 },
   cardHeader: {
-    alignItems: 'flex-start',
+    alignItems: 'center',
     borderBottomWidth: 1,
     flexDirection: 'row',
+    gap: 10,
     justifyContent: 'space-between',
     paddingBottom: 12,
   },
@@ -371,7 +361,6 @@ const styles = StyleSheet.create({
     width: 38,
   },
   errorText: { color: '#FFB84D', fontFamily: fonts.body, fontSize: 12, textAlign: 'center' },
-  filingMeta: { fontFamily: fonts.mono, fontSize: 9.5, letterSpacing: 1.1, marginTop: 4 },
   footerCg: { fontFamily: fonts.monoBold, fontSize: 9.5, marginTop: 3 },
   footerHandle: { fontFamily: fonts.monoBold, fontSize: 10.5 },
   footerNote: { fontFamily: fonts.body, fontSize: 10, lineHeight: 13, marginTop: 2 },
