@@ -1,7 +1,7 @@
-/** Product identity and links. Theme: "desk" (see src/desk). */
+/** Product identity and links. */
 export const product = {
   name: "MacroStrategy",
-  tagline: "Wall Street closes. Tokenized stocks don't.",
+  tagline: { lead: "Wall Street closes. Tokenized stocks", accent: "don't." },
   description:
     "Call long, short or wait on tokenized stocks on Solana. Every call is sealed on devnet with the CoinGecko price and resolves in 1 hour. Paper trading only.",
   x: [

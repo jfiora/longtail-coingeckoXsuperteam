@@ -1,18 +1,22 @@
 # landing (MacroStrategy)
 
-Static landing page for MacroStrategy ([@MacroStratSOL](https://x.com/MacroStratSOL)), built with the **Desk** kit from `jfiora/ui-framework-v1`.
+Static landing page for MacroStrategy ([@MacroStratSOL](https://x.com/MacroStratSOL)). Palette and fonts come from the app (`docs/DESIGN_SYSTEM.md`).
 
-- Stack: Vite + React + Tailwind CSS v4. Static output, no server code.
-- `src/desk/`: Desk components (`desk.tsx`), `cn.ts` and the `desk` theme tokens (`theme.css`), vendored from ui-framework-v1 (`packages/ui/src/desk.tsx`, `packages/tokens/theme.css`). No npm package for the kit exists, so they are copied here. Update them by hand when the kit changes.
+- Stack: Vite + React + Tailwind CSS v4 + GSAP. Static output, no server code.
+- `src/ui/`: components (`ui.tsx`) and the color tokens (`theme.css`). Started from the Desk kit of ui-framework-v1, now its own thing. Colors go by tone: `data-tone="dark|light|crimson"` on any element. `npm run check:contrast` checks every text color at 4.5:1 or better.
+- `src/motion.ts`: GSAP setup (ScrollTrigger, SplitText, useGSAP). Every animation runs inside `gsap.matchMedia()` with `MOTION_OK`, so `prefers-reduced-motion` gets the static page.
+- `src/Perps.tsx`: the "coming soon" notice for long and short perps. No date and no links until it ships.
 - `src/product.ts`: name, copy, X links and the oracle API URL.
 - `src/Scoreboard.tsx`: the Weekend Oracle scoreboard. It fetches `https://longtail-demo.taile5a25a.ts.net/api/oracle` from the browser (the API answers with `access-control-allow-origin: *`). While loading it says so; if the request fails it shows "unavailable". No numbers are hardcoded or cached.
-- `public/avatar.jpg`: the @MacroStratSOL profile picture (app icon), used as logo, favicon and og:image. It is the only image.
+- Fire mascot: `public/logo-white.png` (logo in the nav and footer, dark backgrounds only), `public/mascot.webp` (hero) and `public/og.jpg` (og:image).
+- `public/favicon.png`: the favicon (48x48). Only the favicon: it is too small for the logo.
 - The dApp Store and Google Play badges say "coming soon" and have no links.
 
 ```bash
 npm ci
 npm run dev        # http://localhost:5173
 npm run typecheck
+npm run check:contrast
 npm run build      # static site in dist/
 npm run preview    # serve dist/ locally
 ```

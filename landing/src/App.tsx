@@ -1,12 +1,13 @@
-import {
-  DataTable, DeskBadge, DeskButtonLink, DeskFooter, DeskHero, DeskLogo, DeskNav, DeskSection, DeskSteps,
-  Panel, SideBadge, TickerStrip,
-} from "./desk/desk";
-import { Scoreboard } from "./Scoreboard";
+import { useRef } from "react";
+import { Hero } from "./Hero";
+import { gsap, MOTION_OK, ScrollTrigger, useGSAP } from "./motion";
+import { Perps } from "./Perps";
 import { product } from "./product";
+import { Scoreboard } from "./Scoreboard";
+import { Badge, DataTable, Footer, Logo, Nav, Panel, Section, Steps } from "./ui/ui";
 
 // Tickers of the tokenized assets the oracle tracks. Symbols only: no hardcoded prices.
-const tickers = ["TSLA", "NVDA", "MSTR", "COIN", "SPCX", "SOXL", "KORU", "XAU", "ANT"].map((symbol) => ({ symbol, note: "24/7" }));
+const tickers = ["TSLA", "NVDA", "MSTR", "COIN", "SPCX", "SOXL", "KORU", "XAU", "ANT"];
 
 const steps = [
   { tag: "Seeker", title: "Make the call", body: "Pick a tokenized stock and call it: long, short or wait. Paper trading only, no real funds at risk." },
@@ -15,106 +16,101 @@ const steps = [
 ];
 
 const gap = [
-  { time: "Friday 16:00 ET", event: "Wall Street closes", state: <SideBadge side="wait" /> },
-  { time: "Sat – Sun", event: "Tokenized stocks keep trading on Solana", state: <DeskBadge dot>live 24/7</DeskBadge> },
-  { time: "Monday 09:30 ET", event: "Wall Street opens and catches up to the weekend", state: <SideBadge side="wait" /> },
+  { time: "Friday 16:00 ET", event: "Wall Street closes", state: <Badge tone="neutral">closed</Badge> },
+  { time: "Sat – Sun", event: "Tokenized stocks keep trading on Solana", state: <Badge dot>live 24/7</Badge> },
+  { time: "Monday 09:30 ET", event: "Wall Street opens and catches up to the weekend", state: <Badge tone="neutral">open</Badge> },
 ];
 
 export function App() {
-  const logo = (
-    <DeskLogo
-      name={product.name}
-      icon={<img src="/avatar.jpg" alt="" width={20} height={20} className="size-5 rounded-[4px]" />}
-    />
-  );
+  const ref = useRef<HTMLDivElement>(null);
+
+  useGSAP(() => {
+    const mm = gsap.matchMedia();
+    mm.add(MOTION_OK, () => {
+      gsap.set("[data-reveal]", { opacity: 0, y: 40 });
+      ScrollTrigger.batch("[data-reveal]", {
+        start: "top 88%",
+        once: true,
+        onEnter: (els) => gsap.to(els, { opacity: 1, y: 0, duration: 0.8, ease: "power3.out", stagger: 0.1 }),
+      });
+      // The tape moves with the scroll, never on its own.
+      gsap.fromTo(".tape", { xPercent: 0 }, { xPercent: -25, ease: "none", scrollTrigger: { trigger: ".tape", start: "top bottom", end: "bottom top", scrub: 0.6 } });
+    });
+  }, { scope: ref });
+
+  const logo = <Logo name={product.name} />;
   return (
-    <>
-      <DeskNav
+    <div ref={ref}>
+      <Nav
         logo={logo}
-        links={[{ label: "How it works", href: "#how" }, { label: "Weekend gap", href: "#gap" }, { label: "Oracle", href: "#oracle" }]}
+        links={[{ label: "How it works", href: "#how" }, { label: "Perps", href: "#perps" }, { label: "Weekend gap", href: "#gap" }, { label: "Oracle", href: "#oracle" }]}
         cta={{ label: "Follow on X", href: product.x[0].href }}
       />
-      <TickerStrip label="Tokenized assets tracked" items={tickers} />
       <main>
-        <DeskHero
-          badge={<DeskBadge dot>Solana Seeker · Android · Paper only</DeskBadge>}
-          title={product.tagline}
-          subtitle={product.description}
-          actions={
-            <>
-              <DeskButtonLink href="#how">How it works</DeskButtonLink>
-              <DeskButtonLink variant="secondary" href="#oracle">Weekend Oracle</DeskButtonLink>
-            </>
-          }
-          aside={
-            <Panel title="Call ticket" meta="illustration">
-              <div className="space-y-5 p-5">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-2xl font-semibold tracking-[-0.03em]">TSLA</span>
-                  <span className="font-mono text-xs uppercase tracking-[.08em] text-ink-muted">tokenized · Solana</span>
-                </div>
-                <div className="flex flex-wrap gap-2" aria-label="Possible calls">
-                  <SideBadge side="long" /><SideBadge side="short" /><SideBadge side="wait" />
-                </div>
-                <dl className="divide-y divide-line border-y border-line font-mono text-xs">
-                  {[["Price source", "CoinGecko"], ["Sealed on", "Solana devnet"], ["Resolves in", "1h"], ["Mode", "Paper trading"]].map(([k, v]) => (
-                    <div key={k} className="flex justify-between py-2.5"><dt className="uppercase tracking-[.08em] text-ink-muted">{k}</dt><dd className="text-ink">{v}</dd></div>
-                  ))}
-                </dl>
-              </div>
-            </Panel>
-          }
-        />
+        <Hero />
 
-        <DeskSection id="how" eyebrow="How it works" title="Call it. Seal it. Settle it." subtitle="A one-hour loop built for the hours the traditional market is not watching.">
-          <DeskSteps steps={steps} />
-        </DeskSection>
+        <div data-tone="crimson" className="overflow-hidden bg-[#7a0018] py-4">
+          <ul aria-label="Tokenized assets tracked" className="tape flex w-max gap-10 px-4 font-display text-2xl font-bold tracking-[-0.02em] motion-reduce:w-auto motion-reduce:flex-wrap motion-reduce:justify-center sm:text-3xl">
+            {tickers.map((t) => <li key={t} className="flex items-center gap-10">{t}<span aria-hidden className="text-brand-strong">/</span></li>)}
+            {/* Repeats so the tape always fills the width. */}
+            {[1, 2].flatMap((n) => tickers.map((t) => <li key={t + n} aria-hidden className="flex items-center gap-10 motion-reduce:hidden">{t}<span className="text-brand-strong">/</span></li>))}
+          </ul>
+        </div>
 
-        <DeskSection
+        <Section id="how" tone="light" className="dots" title="Call it. Seal it. Settle it." subtitle="A one-hour loop built for the hours the traditional market is not watching.">
+          <Steps steps={steps} />
+        </Section>
+
+        <Perps />
+
+        <Section
           id="gap"
-          eyebrow="The weekend gap"
+          tone="light"
+          className="!bg-surface-2"
           title="Stocks stop. Prices don't."
           subtitle="Tokenized equities trade on Solana all weekend. When Wall Street reopens, the price has often already moved."
         >
-          <div className="grid gap-6 lg:grid-cols-[1.2fr_.8fr]">
-            <Panel title="A trading weekend" meta="US equities, ET">
-              <DataTable
-                caption="Timeline of a trading weekend"
-                columns={[{ key: "time", label: "When" }, { key: "event", label: "What happens" }, { key: "state", label: "State", align: "right" }]}
-                rows={gap.map((g) => ({ time: <span className="font-mono text-xs">{g.time}</span>, event: g.event, state: g.state }))}
-              />
-            </Panel>
-            <div className="flex flex-col justify-center gap-4 text-[15px] leading-6 text-ink-muted">
-              <p className="text-lg leading-7 text-ink">24/7 equities are coming, and nobody has learned to read them yet.</p>
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,.7fr)] lg:gap-12">
+            <div data-reveal>
+              <Panel title="A trading weekend" meta="US equities, ET">
+                <DataTable
+                  caption="Timeline of a trading weekend"
+                  columns={[{ key: "time", label: "When" }, { key: "event", label: "What happens" }, { key: "state", label: "Wall Street / Solana", align: "right" }]}
+                  rows={gap.map((g) => ({ ...g, time: <span className="font-semibold whitespace-nowrap">{g.time}</span> }))}
+                />
+              </Panel>
+            </div>
+            <div data-reveal className="flex flex-col justify-center gap-4 leading-6 text-ink-muted">
+              <p className="font-display text-2xl leading-8 font-semibold tracking-[-0.02em] text-ink">24/7 equities are coming, and nobody has learned to read them yet.</p>
               <p>Off-hours liquidity, weekend gaps and onchain price noise are new. MacroStrategy gets people ready for 24/7 equities before the bell stops ringing for good.</p>
             </div>
           </div>
-        </DeskSection>
+        </Section>
 
-        <DeskSection
+        <Section
           id="oracle"
-          eyebrow="Weekend Oracle"
-          title="A public scoreboard, committed before the open."
-          subtitle="Each week the oracle commits a prediction to Solana devnet before Monday's open (cutoff 09:30 ET) and resolves it after 10:00 ET. Live numbers, straight from the API."
+          tone="dark"
+          title={<>A public scoreboard, committed <span className="text-brand-strong">before the open.</span></>}
+          subtitle="Each week the Weekend Oracle commits a prediction to Solana devnet before Monday's open (cutoff 09:30 ET) and resolves it after 10:00 ET. Live numbers, straight from the API."
         >
-          <Scoreboard />
-          <p className="mt-4 text-[13px] leading-5 text-ink-muted">Tokenized prices, thin markets, a few assets and a few weeks: descriptive, not a guarantee. Devnet only, paper trading.</p>
-        </DeskSection>
+          <div data-reveal><Scoreboard /></div>
+          <p className="mt-5 text-sm leading-5 text-ink-muted">Tokenized prices, thin markets, a few assets and a few weeks: descriptive, not a guarantee. Devnet only, paper trading.</p>
+        </Section>
 
-        <DeskSection id="get" eyebrow="Get the app" title="Coming soon on Solana dApp Store and Google Play.">
-          <div className="flex flex-wrap items-center gap-3">
-            <DeskBadge tone="neutral">Solana dApp Store · coming soon</DeskBadge>
-            <DeskBadge tone="neutral">Google Play · coming soon</DeskBadge>
-            <span className="text-[15px] text-ink-muted">No downloads yet. Follow <a className="text-brand-strong underline underline-offset-4" href={product.x[0].href} target="_blank" rel="noreferrer">@MacroStratSOL</a> for the launch.</span>
+        <Section id="get" tone="light" className="dots" title="Coming soon on Solana dApp Store and Google Play.">
+          <div data-reveal className="flex flex-wrap items-center gap-3">
+            <Badge>Solana dApp Store · coming soon</Badge>
+            <Badge>Google Play · coming soon</Badge>
+            <span className="w-full text-ink-muted">No downloads yet. Follow <a className="text-brand-strong underline underline-offset-4" href={product.x[0].href} target="_blank" rel="noreferrer">@MacroStratSOL</a> for the launch.</span>
           </div>
-        </DeskSection>
+        </Section>
       </main>
-      <DeskFooter
+      <Footer
         logo={logo}
         tagline="Weekend recap of tokenized stocks on Solana while Wall Street is closed. Paper trading only, not financial advice."
         links={product.x.map((x) => ({ label: x.handle, href: x.href }))}
         legal={<>Built for the Long Tail hackathon (CoinGecko API × Superteam) by @fi0rdi and @enltddd. Prices from CoinGecko. Runs on Solana devnet.</>}
       />
-    </>
+    </div>
   );
 }
