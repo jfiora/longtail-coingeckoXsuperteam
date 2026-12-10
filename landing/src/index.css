@@ -1,0 +1,19 @@
+@import "tailwindcss";
+@import "./desk/theme.css";
+
+/* Self-hosted Geist fonts (@fontsource-variable). */
+:root {
+  --nf-sans: "Geist Variable";
+  --nf-mono: "Geist Mono Variable";
+}
+
+@layer base {
+  html { background: var(--bg); color: var(--ink); scroll-behavior: smooth; }
+  body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+  ::selection { background: var(--brand-soft); color: var(--ink); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

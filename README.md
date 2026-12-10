@@ -71,6 +71,12 @@ Funciona con el bash 3.2 que trae macOS. La app usa el demo público; no hace fa
 
 El APK de release no acepta esas URLs. `scripts/release-apk.sh` solo acepta https público: rechaza localhost, la IP del emulador, la LAN y cualquier URL con query. `EXPO_PUBLIC_API_URL` para ese APK es `https://web-production-f8c49f90.up.railway.app/api`. `EXPO_PUBLIC_SOCIAL_URL` tiene que ser el origen https de `social`, no el proxy de la web. El demo público de `social` es `https://social-production-b7aab98f.up.railway.app`; va directo porque nginx no deja pasar `POST`. `mobile/.env.example` lista las variables de la app y no contiene claves.
 
+## Landing
+
+`landing/` es la landing de MacroStrategy: Vite + React, build estático, con el kit Desk vendorizado de `jfiora/ui-framework-v1`. El scoreboard del Weekend Oracle lee `GET /api/oracle` en vivo desde el navegador y muestra "unavailable" si falla; no hay números escritos a mano. Build: `cd landing && npm ci && npm run build` (sale en `landing/dist`).
+
+Vercel: proyecto nuevo con *Root Directory* `landing`. El preset Vite se detecta solo (build `npm run build`, output `dist`). Detalles en [`landing/README.md`](landing/README.md).
+
 ## How Coingecko API is used
 
 La clave va en el header `x-cg-pro-api-key` o `x-cg-demo-api-key`, según `COINGECKO_API_PLAN`. No va en la URL, ni en el navegador, ni en el APK.

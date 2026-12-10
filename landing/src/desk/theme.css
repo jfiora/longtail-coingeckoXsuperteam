@@ -1,0 +1,47 @@
+/* Desk theme tokens, vendored from jfiora/ui-framework-v1 (packages/tokens/theme.css, theme "desk").
+   Only the desk theme is kept. Spec and contrast measurements: docs/desk.md in that repo. */
+
+[data-theme="desk"] {
+  --bg: #080a0c;
+  --surface: #0e1215;
+  --surface-2: #151b20;
+  --line: #1e272e;
+  --line-strong: #5b6c79;
+  --ink: #e8eef2;
+  --ink-muted: #8fa0ad;
+  --brand: #f5a524;
+  --on-brand: #1c1100;
+  --brand-soft: #2a1d08;
+  --brand-strong: #ffc15e;
+  --positive: #3ddc97;
+  --negative: #ff6b7a;
+  --focus: #f5a524;
+  --glow: 0 0 0 1px rgba(245,165,36,0.35), 0 6px 24px rgba(245,165,36,0.16);
+  --float: 0 12px 40px rgba(0,0,0,0.6);
+  color-scheme: dark;
+  /* Desk: mono headlines and tabular figures across the kit */
+  --lk-font-display: var(--nf-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-brand: var(--brand);
+  --color-on-brand: var(--on-brand);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-strong: var(--brand-strong);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
+  --color-focus: var(--focus);
+  --shadow-glow: var(--glow);
+  --shadow-float: var(--float);
+  --font-display: var(--lk-font-display), ui-monospace, monospace;
+  --font-sans: var(--nf-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--nf-mono), ui-monospace, monospace;
+}

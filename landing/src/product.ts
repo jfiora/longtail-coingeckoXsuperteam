@@ -1,0 +1,14 @@
+/** Product identity and links. Theme: "desk" (see src/desk). */
+export const product = {
+  name: "MacroStrategy",
+  tagline: "Wall Street closes. Tokenized stocks don't.",
+  description:
+    "Call long, short or wait on tokenized stocks on Solana. Every call is sealed on devnet with the CoinGecko price and resolves in 1 hour. Paper trading only.",
+  x: [
+    { handle: "@MacroStratSOL", href: "https://x.com/MacroStratSOL" },
+    { handle: "@fi0rdi", href: "https://x.com/fi0rdi" },
+    { handle: "@enltddd", href: "https://x.com/enltddd" },
+  ],
+  /** Public, read-only Weekend Oracle endpoint (GET). Override at build time with VITE_ORACLE_URL. */
+  apiUrl: import.meta.env.VITE_ORACLE_URL || "https://longtail-demo.taile5a25a.ts.net/api/oracle",
+};
