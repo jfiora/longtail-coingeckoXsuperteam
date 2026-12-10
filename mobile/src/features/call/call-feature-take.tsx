@@ -443,9 +443,7 @@ export function CallFeatureTake({
         >
           <MaterialIcons color="#FFFFFF" name="verified" size={18} />
           <Text style={styles.primaryBtnText}>
-            {step !== 'idle'
-              ? STEP_TEXT[step]
-              : `Seal ${horizon} ${sideLabel(selectedSide)} on Solana`}
+            {step !== 'idle' ? STEP_TEXT[step] : `Seal ${horizon} ${sideLabel(selectedSide)} on Solana`}
           </Text>
         </Pressable>
       )}

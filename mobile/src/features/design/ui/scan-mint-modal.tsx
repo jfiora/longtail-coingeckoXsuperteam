@@ -24,12 +24,7 @@ import {
 import type { CatalogSearchCoin, ScreenerRow } from '@/lib/api-types'
 import { EMPTY, compactUsd, reserveUsd, signed, usd } from '@/lib/format'
 import { liquidityText, moveOf, priceText } from '@/lib/screener'
-import {
-  formatBuySellFlow,
-  formatPoolAge,
-  parseMintFromScan,
-  safetyGradeMeta,
-} from '@/lib/token-check'
+import { formatBuySellFlow, formatPoolAge, parseMintFromScan, safetyGradeMeta } from '@/lib/token-check'
 import { colors, fonts, radii } from '@/theme/theme'
 import { ChairmanFlame } from './chairman-flame'
 import { CyberDotsBackdrop, DaylightCard, SheenSweep } from './macro-brand-lockup'
@@ -212,7 +207,11 @@ export function ScanMintModal({
             </Pressable>
           </View>
 
-          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <ScrollView
+            contentContainerStyle={styles.body}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
             {/* Real Camera QR Viewfinder (with clean permission / emulator fallback) */}
             <View style={styles.viewfinder}>
               {permission?.granted && cameraActive && visible ? (
@@ -227,7 +226,13 @@ export function ScanMintModal({
                 <View style={styles.cameraFallback}>
                   <ChairmanFlame size="md" variant="wave" />
                   {permission?.granted ? (
-                    <Pressable onPress={() => { lastScannedRef.current = null; setCameraActive(true) }} style={styles.enableCamBtn}>
+                    <Pressable
+                      onPress={() => {
+                        lastScannedRef.current = null
+                        setCameraActive(true)
+                      }}
+                      style={styles.enableCamBtn}
+                    >
                       <MaterialIcons color="#FFFFFF" name="qr-code-scanner" size={16} />
                       <Text style={styles.enableCamText}>Resume QR Scanner</Text>
                     </Pressable>
@@ -248,7 +253,9 @@ export function ScanMintModal({
 
               <View pointerEvents="none" style={styles.hintPill}>
                 <Text style={styles.viewfinderHint}>
-                  {activeMint ? `MINT ${activeMint.slice(0, 6)}…${activeMint.slice(-4)}` : 'SCAN SPL MINT QR · JUP / DEXSCREENER / SOLANA'}
+                  {activeMint
+                    ? `MINT ${activeMint.slice(0, 6)}…${activeMint.slice(-4)}`
+                    : 'SCAN SPL MINT QR · JUP / DEXSCREENER / SOLANA'}
                 </Text>
               </View>
             </View>
@@ -322,10 +329,7 @@ export function ScanMintModal({
                   <SheenSweep />
                   <View style={styles.gradeHeader}>
                     <View
-                      style={[
-                        styles.gradeBadge,
-                        { backgroundColor: gradeColors.bg, borderColor: gradeColors.border },
-                      ]}
+                      style={[styles.gradeBadge, { backgroundColor: gradeColors.bg, borderColor: gradeColors.border }]}
                     >
                       <Text style={[styles.gradeLetter, { color: gradeColors.text }]}>{checkData.grade}</Text>
                       <Text style={[styles.gradeSub, { color: gradeColors.text }]}>{checkData.safetyScore}/100</Text>
@@ -336,9 +340,7 @@ export function ScanMintModal({
                       <Text numberOfLines={1} style={styles.detectedTitle}>
                         ${checkData.symbol ?? checkData.mint.slice(0, 6)} · {checkData.name ?? 'Solana SPL'}
                       </Text>
-                      <Text style={styles.poolPairText}>
-                        {checkData.poolPair ?? 'No active DEX pool'}
-                      </Text>
+                      <Text style={styles.poolPairText}>{checkData.poolPair ?? 'No active DEX pool'}</Text>
                     </View>
 
                     <View style={styles.previewRight}>

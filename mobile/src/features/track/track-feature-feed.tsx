@@ -17,9 +17,9 @@ import {
   DEVICE_FOLLOWS,
   followSnapshot,
   listFollowed,
-  saveFollowed,
   subscribeFollows,
 } from '@/features/follow/data-access/follow-store'
+import { useFollowSync } from '@/features/follow/use-follow-sync'
 import { errorText, fetchJson, useScreener, useTape } from '@/features/screener/data-access/api-client'
 import { ScreenerUiError, ScreenerUiLoading } from '@/features/screener/ui/screener-ui-state'
 import type { NewsResponse, ScreenerRow, TapeTimeframe } from '@/lib/api-types'
@@ -42,7 +42,7 @@ export function TrackFeatureFeed() {
   const wallet = useMobileWallet()
   const account = wallet.account
   const address = account ? String(account.address) : ''
-  const writeScope = address || DEVICE_FOLLOWS
+  const { toggleFollow } = useFollowSync()
 
   const followVersion = useSyncExternalStore(subscribeFollows, followSnapshot, followSnapshot)
   const screener = useScreener('all')
@@ -422,7 +422,9 @@ export function TrackFeatureFeed() {
                     points={candlePoints}
                   />
                 ) : (
-                  <Text style={styles.newsMuted}>No {briefTf} candle series available for ${activeRow.ticker}.</Text>
+                  <Text style={styles.newsMuted}>
+                    No {briefTf} candle series available for ${activeRow.ticker}.
+                  </Text>
                 )}
               </View>
 
@@ -593,8 +595,7 @@ export function TrackFeatureFeed() {
                   <Pressable
                     key={row.id}
                     onPress={() => {
-                      saveFollowed(writeScope, row.id, !isPinned)
-                      void Haptics.selectionAsync()
+                      void toggleFollow(row.id, !isPinned, { registerPush: false })
                     }}
                     style={styles.drawerRow}
                   >

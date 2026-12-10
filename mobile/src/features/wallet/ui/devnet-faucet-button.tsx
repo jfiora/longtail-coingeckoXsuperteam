@@ -15,13 +15,7 @@ import { colors, fonts, radii } from '@/theme/theme'
  * Requests 1 Devnet SOL via RPC `requestAirdrop` and refreshes balance;
  * if the public RPC rate-limits, copies the wallet address and links to faucet.solana.com.
  */
-export function DevnetFaucetButton({
-  address,
-  compact = false,
-}: {
-  address: string
-  compact?: boolean
-}) {
+export function DevnetFaucetButton({ address, compact = false }: { address: string; compact?: boolean }) {
   const { cluster } = useAppCluster()
   const queryClient = useQueryClient()
   const [busy, setBusy] = useState(false)

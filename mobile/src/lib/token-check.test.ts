@@ -21,10 +21,7 @@ test('parseMintFromScan handles raw base58, solana URIs, and DEX URLs', () => {
   assert.equal(parseMintFromScan(`solana:${BONK}`), BONK)
   assert.equal(parseMintFromScan(`solana:${BONK}?amount=1&label=Bonk`), BONK)
   assert.equal(parseMintFromScan(`https://jup.ag/swap/SOL-${BONK}`), BONK)
-  assert.equal(
-    parseMintFromScan(`https://jup.ag/swap/So11111111111111111111111111111111111111112-${JUP}`),
-    JUP,
-  )
+  assert.equal(parseMintFromScan(`https://jup.ag/swap/So11111111111111111111111111111111111111112-${JUP}`), JUP)
   assert.equal(parseMintFromScan(`https://dexscreener.com/solana/${BONK}`), BONK)
   assert.equal(parseMintFromScan(`https://birdeye.so/token/${BONK}?chain=solana`), BONK)
   assert.equal(parseMintFromScan(`https://pump.fun/coin/${JUP}`), JUP)

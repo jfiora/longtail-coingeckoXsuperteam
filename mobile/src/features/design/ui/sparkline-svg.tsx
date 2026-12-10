@@ -304,7 +304,13 @@ export function SmcChartSvg({
               ? '#DC143C'
               : colors.secondaryContainer
           const border = box.isLong ? (dark ? brand.mintGlow : colors.success) : dark ? '#FF7A94' : colors.crimson
-          const textColor = box.isLong ? (dark ? brand.mintGlow : colors.onSuccessContainer) : dark ? brand.briefRose : colors.primary
+          const textColor = box.isLong
+            ? dark
+              ? brand.mintGlow
+              : colors.onSuccessContainer
+            : dark
+              ? brand.briefRose
+              : colors.primary
           return (
             <G key={box.key}>
               <Rect

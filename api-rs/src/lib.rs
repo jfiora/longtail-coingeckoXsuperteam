@@ -13,6 +13,7 @@ pub mod oracle;
 pub mod resolve;
 pub mod score;
 pub mod screener;
+pub mod seeker;
 pub mod server;
 pub mod session;
 pub mod snapshots;

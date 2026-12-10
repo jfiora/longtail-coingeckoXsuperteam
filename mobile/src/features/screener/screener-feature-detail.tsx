@@ -93,7 +93,10 @@ export function ScreenerFeatureDetail({ id }: { id: string }) {
   const screener = useScreener('all')
   const screenerRow = screener.data?.rows.find((item) => item.id === id) ?? null
   const savedCheck = useMemo(() => (screenerRow ? null : readCheckedToken(id)), [id, screenerRow])
-  const savedSearch = useMemo(() => (screenerRow || savedCheck ? null : readSearchCoin(id)), [id, savedCheck, screenerRow])
+  const savedSearch = useMemo(
+    () => (screenerRow || savedCheck ? null : readSearchCoin(id)),
+    [id, savedCheck, screenerRow],
+  )
   const needsMintLookup = !screenerRow && !savedCheck && isSolanaAddress(id)
   const liveTokenCheck = useTokenCheck(needsMintLookup ? id : null)
 
@@ -117,8 +120,8 @@ export function ScreenerFeatureDetail({ id }: { id: string }) {
   }
 
   const highRiskWarning = checkData?.highRisk ? HIGH_RISK_WARNING : null
-  const fetchedAt = checkData?.fetchedAt ?? screener.data?.fetchedAt ?? new Date().toISOString()
-  const updatedAt = screener.dataUpdatedAt || Date.now()
+  const fetchedAt = checkData?.fetchedAt ?? screener.data?.fetchedAt ?? ''
+  const updatedAt = screener.dataUpdatedAt || liveTokenCheck.dataUpdatedAt || 0
 
   return <Detail fetchedAt={fetchedAt} highRiskWarning={highRiskWarning} row={resolvedRow} updatedAt={updatedAt} />
 }
@@ -312,9 +315,7 @@ function Detail({
             )}
 
             <View style={styles.chartFooter}>
-              <Text style={styles.chartMeta}>
-                Tape {scoreText(reading?.score ?? row.tapeScore, readingAvailable)}
-              </Text>
+              <Text style={styles.chartMeta}>Tape {scoreText(reading?.score ?? row.tapeScore, readingAvailable)}</Text>
               <Text style={styles.chartDriver}>
                 {readingAvailable ? topDriver(reading?.factors ?? row.factors) : EMPTY}
               </Text>
@@ -348,10 +349,7 @@ function Detail({
                 )}
               </Section>
 
-              <Section
-                note="Reference prices from the last closed candle. Not orders."
-                title="Levels & Conviction"
-              >
+              <Section note="Reference prices from the last closed candle. Not orders." title="Levels & Conviction">
                 <Line label="Entry" value={usd(reading ? reading.entry : row.entry)} />
                 <Line label="Level" value={usd(reading ? reading.level : row.level)} />
                 <Line label="ATR (14)" value={usd(effectiveAtr)} />
