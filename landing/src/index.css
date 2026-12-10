@@ -1,16 +1,33 @@
 @import "tailwindcss";
-@import "./desk/theme.css";
-
-/* Self-hosted Geist fonts (@fontsource-variable). */
-:root {
-  --nf-sans: "Geist Variable";
-  --nf-mono: "Geist Mono Variable";
-}
+@import "./ui/theme.css";
 
 @layer base {
   html { background: var(--bg); color: var(--ink); scroll-behavior: smooth; }
-  body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
-  ::selection { background: var(--brand-soft); color: var(--ink); }
+  body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; overflow-x: clip; }
+  [data-tone] { color: var(--ink); }
+  ::selection { background: #b81d2b; color: #fff; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+}
+
+@layer components {
+  /* Glow behind the hero, from the app's Brief screen. */
+  .hero-glow {
+    background:
+      radial-gradient(60% 45% at 50% 78%, rgb(184 29 43 / .55), transparent 70%),
+      radial-gradient(30% 24% at 50% 62%, rgb(255 122 26 / .28), transparent 70%);
+  }
+  .crimson-card { background: radial-gradient(120% 90% at 85% 0%, #b00322, #7a0018 45%, #2b0108 100%); }
+  .ember-card { background: radial-gradient(90% 120% at 100% 0%, #3b1406, transparent 60%), var(--bg); }
+  .dots { background-image: radial-gradient(rgb(147 0 25 / .12) 1px, transparent 1px); background-size: 18px 18px; }
+
+  /* Hero cards fanned out. GSAP animates from the stacked position to this one. */
+  .fan > * { grid-area: 1 / 1; }
+  .fan-left { transform: translateX(-30%) rotate(-9deg) scale(.88); }
+  .fan-right { transform: translateX(30%) rotate(9deg) scale(.88); }
+  @media (width >= 48rem) {
+    .fan-left { transform: translate(-97%, 6%) rotate(-9deg) scale(.92); }
+    .fan-right { transform: translate(97%, 6%) rotate(9deg) scale(.92); }
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

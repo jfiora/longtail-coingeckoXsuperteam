@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { DataTable, DeskBadge, Metric, MetricGrid, Panel } from "./desk/desk";
+import { CountUp } from "./CountUp";
+import { ScrollTrigger } from "./motion";
+import { Badge, DataTable, Metric, Panel } from "./ui/ui";
 import { product } from "./product";
 
 /* The subset of the Weekend Oracle API we read. Everything is optional: missing fields are not shown. */
@@ -19,6 +21,7 @@ type State = { status: "loading" } | { status: "unavailable" } | { status: "read
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const pct = (v?: number) => (num(v) ? v.toFixed(2) + "%" : "—");
 const rate = (v?: number) => (num(v) ? Math.round(v * 100) + "%" : "—");
+const count = (v: number | undefined, format: (n: number) => string) => (num(v) ? <CountUp value={v} format={format} /> : "—");
 const ratio = (a?: number, b?: number) => (num(a) && num(b) ? a + "/" + b : "—");
 const short = (s: string) => s.slice(0, 4) + "…" + s.slice(-4);
 const explorer = (sig: string, cluster = "devnet") => "https://explorer.solana.com/tx/" + sig + "?cluster=" + cluster;
@@ -36,7 +39,7 @@ const utc = (iso?: string) => {
 
 function Unavailable() {
   return (
-    <Panel title="Weekend Oracle scoreboard" meta={<DeskBadge tone="neutral">offline</DeskBadge>}>
+    <Panel title="Weekend Oracle scoreboard" meta={<Badge tone="neutral">offline</Badge>}>
       <div className="p-6 text-[15px] leading-6 text-ink-muted">
         <p className="font-medium text-ink">Scoreboard unavailable right now.</p>
         <p className="mt-1">
@@ -62,10 +65,13 @@ export function Scoreboard() {
     return () => ctrl.abort();
   }, []);
 
+  // The content changes height once the API answers: recalculate the scroll triggers below it.
+  useEffect(() => ScrollTrigger.refresh(), [state.status]);
+
   if (state.status === "loading") {
     return (
       <Panel title="Weekend Oracle scoreboard" meta="loading">
-        <div role="status" className="p-6 font-mono text-sm text-ink-muted">Fetching the live scoreboard…</div>
+        <div role="status" className="p-6 text-ink-muted">Fetching the live scoreboard…</div>
       </Panel>
     );
   }
@@ -82,12 +88,12 @@ export function Scoreboard() {
 
   return (
     <div className="space-y-4">
-      <MetricGrid>
-        <Metric label="Weekend predictions" value={num(s.weekends) ? s.weekends : "—"} hint={num(data.scoreboard?.weeks?.resolved) ? data.scoreboard.weeks.resolved + " resolved week(s)" : undefined} />
-        <Metric label="Oracle error" value={pct(s.meanAbsErrorImpliedPct)} hint="mean abs, lower is better" />
-        <Metric label="No-move error" value={pct(s.meanAbsErrorBaselinePct)} hint={oracleBetter === undefined ? "baseline" : oracleBetter ? "oracle beats baseline" : "baseline beats oracle"} />
-        <Metric label="Direction hit rate" value={rate(s.directionHitRate)} hint={ratio(s.directionHits, s.directionCounted) + " calls"} />
-      </MetricGrid>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Metric label="Weekend predictions" value={count(s.weekends, (n) => String(Math.round(n)))} hint={num(data.scoreboard?.weeks?.resolved) ? data.scoreboard.weeks.resolved + " resolved week(s)" : undefined} />
+        <Metric label="Oracle error" value={count(s.meanAbsErrorImpliedPct, pct)} hint="mean abs, lower is better" />
+        <Metric label="No-move error" value={count(s.meanAbsErrorBaselinePct, pct)} hint={oracleBetter === undefined ? "baseline" : oracleBetter ? "oracle beats baseline" : "baseline beats oracle"} />
+        <Metric label="Direction hit rate" value={count(s.directionHitRate, rate)} hint={ratio(s.directionHits, s.directionCounted) + " calls"} />
+      </div>
 
       <Panel
         title="Per asset"
@@ -104,7 +110,7 @@ export function Scoreboard() {
             { key: "dir", label: "Direction", align: "right" },
           ]}
           rows={assets.map((a) => ({
-            asset: <span className="font-mono font-semibold">{a.ticker ?? a.id}</span>,
+            asset: <span className="font-semibold">{a.ticker ?? a.id}</span>,
             weekends: a.summary?.weekends ?? "—",
             oracle: pct(a.summary?.meanAbsErrorImpliedPct),
             base: pct(a.summary?.meanAbsErrorBaselinePct),
@@ -116,11 +122,11 @@ export function Scoreboard() {
 
       {weeks.length > 0 && (
         <Panel title="On-chain receipts" meta={nextCommit ? "next commit " + nextCommit : undefined}>
-          <ul className="divide-y divide-line font-mono text-xs">
+          <ul className="divide-y divide-line text-sm">
             {weeks.map((w) => (
-              <li key={w.week} className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3">
+              <li key={w.week} className="flex flex-wrap items-center gap-x-5 gap-y-2 px-5 py-3.5">
                 <span className="font-semibold text-ink">week {w.week}</span>
-                <DeskBadge tone={w.status === "resolved" ? "brand" : "neutral"}>{w.status ?? "pending"}</DeskBadge>
+                <Badge tone={w.status === "resolved" ? "brand" : "neutral"}>{w.status ?? "pending"}</Badge>
                 {w.commit?.signature && <a className="text-brand-strong underline underline-offset-4" href={explorer(w.commit.signature, cluster)} target="_blank" rel="noreferrer">commit {short(w.commit.signature)}</a>}
                 {w.resolve?.signature && <a className="text-brand-strong underline underline-offset-4" href={explorer(w.resolve.signature, cluster)} target="_blank" rel="noreferrer">resolve {short(w.resolve.signature)}</a>}
               </li>

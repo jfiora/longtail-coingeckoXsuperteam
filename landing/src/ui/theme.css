@@ -1,0 +1,78 @@
+/* MacroStrategy palette, taken from the app (docs/DESIGN_SYSTEM.md and mobile/src/theme).
+   Three tones set on any element with data-tone; children pick the colors up through the Tailwind tokens.
+   Every text color keeps at least 4.5:1 on the backgrounds of its tone (npm run check:contrast). */
+
+:root, [data-tone="dark"] {
+  --bg: #0b0305;
+  --surface: #17070b;
+  --surface-2: #220a10;
+  --line: #3a141c;
+  --line-strong: #8a4a55;
+  --ink: #fff5f3;
+  --ink-muted: #d3aaad;
+  --brand: #fff5f3;
+  --on-brand: #7a0018;
+  --brand-soft: #3d0b16;
+  --brand-strong: #ff8a3d;
+  --positive: #5df2a2;
+  --negative: #ff6b81;
+  --focus: #ff8a3d;
+  color-scheme: dark;
+}
+
+[data-tone="light"] {
+  --bg: #fff8f7;
+  --surface: #ffffff;
+  --surface-2: #fff0ef;
+  --line: #f3d9d6;
+  --line-strong: #8f706e;
+  --ink: #271817;
+  --ink-muted: #5b403f;
+  --brand: #930019;
+  --on-brand: #ffffff;
+  --brand-soft: #ffdad8;
+  --brand-strong: #930019;
+  --positive: #14532d;
+  --negative: #930019;
+  --focus: #930019;
+  color-scheme: light;
+}
+
+/* Brief card: --bg is the lightest stop of the gradient, the worst case for contrast. */
+[data-tone="crimson"] {
+  --bg: #b00322;
+  --surface: #5c0214;
+  --surface-2: #5c0214;
+  --line: #d4546a;
+  --line-strong: #ffb3bf;
+  --ink: #ffffff;
+  --ink-muted: #ffe1e5;
+  --brand: #ffffff;
+  --on-brand: #7a0018;
+  --brand-soft: #5c0214;
+  --brand-strong: #ffd9a8;
+  --positive: #5df2a2;
+  --negative: #ffc9d1;
+  --focus: #ffffff;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-brand: var(--brand);
+  --color-on-brand: var(--on-brand);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-strong: var(--brand-strong);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
+  --color-focus: var(--focus);
+  --font-display: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Spline Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Space Mono", ui-monospace, monospace;
+}
