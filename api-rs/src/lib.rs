@@ -19,6 +19,7 @@ pub mod snapshots;
 pub mod social;
 pub mod solana;
 pub mod status;
+pub mod token_check;
 pub mod track;
 pub mod catalog;
 pub mod community;

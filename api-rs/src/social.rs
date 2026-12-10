@@ -254,6 +254,14 @@ impl Quotes for CgQuotes {
         at_ms: i64,
     ) -> BoxFuture<'a, Option<resolve::Quote>> {
         Box::pin(async move {
+            if kind != "rwa" && crate::token_check::valid_solana_mint(asset) {
+                let path = format!("/onchain/networks/solana/tokens/{asset}");
+                if let Ok(body) = self.cg.get(&path, Duration::from_secs(30)).await
+                    && let Some(quote) = resolve::quote_from_onchain_token(body.as_ref(), self.cg.now_ms(), at_ms)
+                {
+                    return Some(quote);
+                }
+            }
             let path = resolve::chart_path(asset, kind)?;
             let body = self.cg.get(&path, Duration::from_secs(30)).await.ok()?;
             resolve::quote_from_chart(kind, body.as_ref(), at_ms)
