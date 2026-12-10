@@ -2,17 +2,31 @@ import { useId, useMemo } from 'react'
 import { View } from 'react-native'
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg'
 
+import type { Paint } from '@/lib/api-types'
+import { usd } from '@/lib/format'
 import { brand, colors, fonts } from '@/theme/theme'
 
-function buildPointsGeometry(points: number[], w: number, h: number, padX: number, padY: number) {
-  const safe = points.length >= 2 ? points : [1, 1.01, 1.0, 1.02]
-  const min = Math.min(...safe)
-  const max = Math.max(...safe)
-  const range = max - min || 1
+function buildPointsGeometry(
+  points: number[],
+  w: number,
+  h: number,
+  padX: number,
+  padY: number,
+  domain?: { min: number; max: number },
+) {
+  const safe = points.length >= 2 ? points : points.length === 1 ? [points[0], points[0]] : [1, 1]
+  const min = domain ? domain.min : Math.min(...safe)
+  const max = domain ? domain.max : Math.max(...safe)
+  const range = max - min || Math.max(Math.abs(min) * 0.01, 1e-9)
+
+  const yOf = (price: number) => {
+    const clamped = Math.min(max, Math.max(min, price))
+    return padY + (h - padY * 2) - ((clamped - min) / range) * (h - padY * 2)
+  }
 
   const coords = safe.map((v, i) => {
     const x = padX + (i / Math.max(1, safe.length - 1)) * (w - padX * 2)
-    const y = padY + (h - padY * 2) - ((v - min) / range) * (h - padY * 2)
+    const y = yOf(v)
     return { x, y }
   })
 
@@ -21,7 +35,7 @@ function buildPointsGeometry(points: number[], w: number, h: number, padX: numbe
   const first = coords[0]
   const areaPath = `${linePath} L${last.x.toFixed(1)} ${h} L${first.x.toFixed(1)} ${h} Z`
 
-  return { areaPath, coords, first, last, linePath }
+  return { areaPath, coords, first, last, linePath, min, max, yOf }
 }
 
 /**
@@ -50,6 +64,7 @@ export function SparklineSvg({
 
 /**
  * Full-bleed kinetic sparkline wave with gradient area fill & glowing dot (Brief monolith & Share cards).
+ * Never synthesizes fake waves: renders the provided points faithfully.
  */
 export function WaveSparklineSvg({
   points,
@@ -105,37 +120,123 @@ export function WaveSparklineSvg({
 }
 
 /**
- * SMC / Wyckoff technical chart with FVG box, sweep/level line, and pulsing radar dot.
- * Used in Check & Call (light theme) and Immersive Brief (dark theme).
+ * SMC / Wyckoff technical chart scaled strictly to real closed-candle prices.
+ * Renders real `paint.boxes` (FVG / OB), `paint.band` (high / low / eq), `entry`, and `level`.
+ * When `paint.boxes` is empty, renders NO fabricated FVG box.
  */
 export function SmcChartSvg({
   points,
+  candleTimes,
+  paint,
+  entry = null,
+  level = null,
   dark = false,
-  height = 140,
-  fvgLabel = 'FVG',
-  sweepLabel,
-  targetLabel,
+  height = 148,
 }: {
   points: number[]
+  candleTimes?: number[]
+  paint?: Paint | null
+  entry?: number | null
+  level?: number | null
   dark?: boolean
   height?: number
-  fvgLabel?: string
-  sweepLabel?: string
-  targetLabel?: string
 }) {
   const uid = useId().replace(/:/g, '')
   const gradId = `smcArea-${uid}`
   const w = 340
-  const h = 140
-  const { areaPath, last, linePath } = useMemo(() => buildPointsGeometry(points, w, h, 8, 20), [points])
+  const h = 148
+  const padX = 8
+  const padY = 18
+
+  const { areaPath, last, linePath, boxes, bandLines, entryLine, levelLine } = useMemo(() => {
+    const validPoints = points.filter((p) => Number.isFinite(p) && p > 0)
+    const rawMin = validPoints.length > 0 ? Math.min(...validPoints) : 1
+    const rawMax = validPoints.length > 0 ? Math.max(...validPoints) : 1
+    const padBound = (rawMax - rawMin || rawMin * 0.05) * 0.25
+    const loGuard = rawMin - padBound * 2
+    const hiGuard = rawMax + padBound * 2
+    const inGuard = (v: number | null | undefined): v is number =>
+      typeof v === 'number' && Number.isFinite(v) && v > 0 && v >= loGuard && v <= hiGuard
+
+    let min = rawMin
+    let max = rawMax
+    const include = (v: number | null | undefined) => {
+      if (!inGuard(v)) return
+      if (v < min) min = v
+      if (v > max) max = v
+    }
+
+    include(entry)
+    include(level)
+    if (paint?.band) {
+      include(paint.band.high)
+      include(paint.band.low)
+      include(paint.band.eq)
+    }
+    for (const box of paint?.boxes ?? []) {
+      include(box.top)
+      include(box.bottom)
+    }
+
+    const geom = buildPointsGeometry(validPoints, w, h, padX, padY, { min, max })
+
+    const xForTime = (t: number): number => {
+      if (!candleTimes || candleTimes.length < 2) return padX + (w - padX * 2) * 0.45
+      const idx = candleTimes.findIndex((ct) => ct >= t)
+      const clampedIdx = idx < 0 ? Math.max(0, candleTimes.length - 6) : idx
+      return padX + (clampedIdx / Math.max(1, candleTimes.length - 1)) * (w - padX * 2)
+    }
+
+    const realBoxes = (paint?.boxes ?? [])
+      .filter((b) => Number.isFinite(b.top) && Number.isFinite(b.bottom) && b.top > 0 && b.bottom > 0)
+      .slice(-3)
+      .map((b, i) => {
+        const yTop = geom.yOf(Math.max(b.top, b.bottom))
+        const yBot = geom.yOf(Math.min(b.top, b.bottom))
+        const x = Math.min(w - padX - 48, Math.max(padX, xForTime(b.t)))
+        const boxH = Math.max(12, yBot - yTop)
+        return {
+          key: `${b.kind}-${b.t}-${i}`,
+          x,
+          y: Math.min(h - padY - boxH, Math.max(padY, yTop)),
+          width: Math.max(44, w - padX - x),
+          height: boxH,
+          label: `${b.kind.toUpperCase()} · ${b.side.toUpperCase()}`,
+          isLong: b.side.toLowerCase() === 'long',
+        }
+      })
+
+    const band =
+      paint?.band &&
+      Number.isFinite(paint.band.high) &&
+      Number.isFinite(paint.band.low) &&
+      Number.isFinite(paint.band.eq)
+        ? {
+            highY: geom.yOf(paint.band.high),
+            lowY: geom.yOf(paint.band.low),
+            eqY: geom.yOf(paint.band.eq),
+            eqLabel: `EQ ${usd(paint.band.eq)}`,
+          }
+        : null
+
+    const entryL = inGuard(entry) ? { y: geom.yOf(entry), label: `ENTRY ${usd(entry)}` } : null
+    const levelL = inGuard(level) ? { y: geom.yOf(level), label: `LEVEL ${usd(level)}` } : null
+
+    return {
+      ...geom,
+      boxes: realBoxes,
+      bandLines: band,
+      entryLine: entryL,
+      levelLine: levelL,
+    }
+  }, [candleTimes, entry, level, paint, points])
 
   const stroke = dark ? '#FFFFFF' : colors.primary
   const dot = dark ? '#FFFFFF' : colors.crimson
   const dotRing = dark ? '#FF2E55' : colors.crimson
-  const fvgFill = dark ? '#DC143C' : colors.secondaryContainer
-  const fvgStroke = dark ? '#FF7A94' : colors.crimson
-  const fvgText = dark ? brand.briefRose : colors.primary
-  const sweepStroke = dark ? brand.amberWarn : colors.primary
+  const eqColor = dark ? 'rgba(255,255,255,0.38)' : colors.outline
+  const entryColor = dark ? brand.mintGlow : colors.success
+  const levelColor = dark ? brand.amberWarn : colors.primary
 
   return (
     <View style={{ width: '100%' }}>
@@ -147,63 +248,139 @@ export function SmcChartSvg({
           </LinearGradient>
         </Defs>
 
-        {targetLabel ? (
+        {/* Real Range Band (high / eq / low) from paint.band */}
+        {bandLines ? (
           <G>
             <Line
-              stroke={brand.mintGlow}
-              strokeDasharray="4 6"
-              strokeOpacity="0.6"
-              strokeWidth="1.2"
-              x1="6"
-              x2="334"
-              y1="22"
-              y2="22"
+              stroke={eqColor}
+              strokeDasharray="2 4"
+              strokeOpacity="0.45"
+              strokeWidth="1"
+              x1={padX}
+              x2={w - padX}
+              y1={bandLines.highY}
+              y2={bandLines.highY}
             />
-            <SvgText fill={brand.mintGlow} fontFamily={fonts.monoBold} fontSize="8.5" x="8" y="16">
-              {targetLabel}
+            <Line
+              stroke={eqColor}
+              strokeDasharray="4 4"
+              strokeOpacity="0.65"
+              strokeWidth="1"
+              x1={padX}
+              x2={w - padX}
+              y1={bandLines.eqY}
+              y2={bandLines.eqY}
+            />
+            <Line
+              stroke={eqColor}
+              strokeDasharray="2 4"
+              strokeOpacity="0.45"
+              strokeWidth="1"
+              x1={padX}
+              x2={w - padX}
+              y1={bandLines.lowY}
+              y2={bandLines.lowY}
+            />
+            <SvgText
+              fill={eqColor}
+              fontFamily={fonts.mono}
+              fontSize="8"
+              textAnchor="end"
+              x={w - padX - 2}
+              y={Math.max(10, bandLines.eqY - 3)}
+            >
+              {bandLines.eqLabel}
             </SvgText>
           </G>
         ) : null}
 
-        {/* FVG Zone Box */}
-        <Rect
-          fill={fvgFill}
-          fillOpacity={dark ? 0.22 : 0.65}
-          height="24"
-          rx="4"
-          stroke={fvgStroke}
-          strokeDasharray="3 3"
-          strokeOpacity="0.4"
-          width="116"
-          x="112"
-          y="54"
-        />
-        <SvgText fill={fvgText} fontFamily={fonts.monoBold} fontSize="8.5" x="118" y="69">
-          {fvgLabel}
-        </SvgText>
+        {/* Real FVG / OB Boxes from paint.boxes (never drawn when empty) */}
+        {boxes.map((box) => {
+          const fill = box.isLong
+            ? dark
+              ? '#15803D'
+              : colors.successContainer
+            : dark
+              ? '#DC143C'
+              : colors.secondaryContainer
+          const border = box.isLong ? (dark ? brand.mintGlow : colors.success) : dark ? '#FF7A94' : colors.crimson
+          const textColor = box.isLong ? (dark ? brand.mintGlow : colors.onSuccessContainer) : dark ? brand.briefRose : colors.primary
+          return (
+            <G key={box.key}>
+              <Rect
+                fill={fill}
+                fillOpacity={dark ? 0.24 : 0.6}
+                height={box.height}
+                rx="4"
+                stroke={border}
+                strokeDasharray="3 3"
+                strokeOpacity="0.55"
+                width={box.width}
+                x={box.x}
+                y={box.y}
+              />
+              <SvgText fill={textColor} fontFamily={fonts.monoBold} fontSize="8" x={box.x + 5} y={box.y + 10}>
+                {box.label}
+              </SvgText>
+            </G>
+          )
+        })}
 
-        {/* Sweep / Level Line */}
-        <Line
-          stroke={sweepStroke}
-          strokeDasharray="5 4"
-          strokeOpacity={dark ? 0.85 : 0.45}
-          strokeWidth="1.4"
-          x1="8"
-          x2="332"
-          y1="112"
-          y2="112"
-        />
-        {sweepLabel ? (
-          <SvgText fill={sweepStroke} fontFamily={fonts.monoBold} fontSize="8.5" x="10" y="107">
-            {sweepLabel}
-          </SvgText>
+        {/* Real Reading Entry Line */}
+        {entryLine ? (
+          <G>
+            <Line
+              stroke={entryColor}
+              strokeDasharray="4 5"
+              strokeOpacity="0.7"
+              strokeWidth="1.2"
+              x1={padX}
+              x2={w - padX}
+              y1={entryLine.y}
+              y2={entryLine.y}
+            />
+            <SvgText
+              fill={entryColor}
+              fontFamily={fonts.monoBold}
+              fontSize="8.5"
+              x={padX + 2}
+              y={Math.max(11, entryLine.y - 4)}
+            >
+              {entryLine.label}
+            </SvgText>
+          </G>
+        ) : null}
+
+        {/* Real Reading Level / Sweep Line */}
+        {levelLine ? (
+          <G>
+            <Line
+              stroke={levelColor}
+              strokeDasharray="5 4"
+              strokeOpacity={dark ? 0.85 : 0.55}
+              strokeWidth="1.3"
+              x1={padX}
+              x2={w - padX}
+              y1={levelLine.y}
+              y2={levelLine.y}
+            />
+            <SvgText
+              fill={levelColor}
+              fontFamily={fonts.monoBold}
+              fontSize="8.5"
+              x={padX + 2}
+              y={Math.min(h - 4, levelLine.y + 10)}
+            >
+              {levelLine.label}
+            </SvgText>
+          </G>
         ) : null}
 
         <Path d={areaPath} fill={`url(#${gradId})`} />
-        <Path d={linePath} fill="none" stroke={stroke} strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" />
+        <Path d={linePath} fill="none" stroke={stroke} strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" />
 
-        <Circle cx={last.x} cy={last.y} fill={dotRing} fillOpacity="0.32" r="9" />
-        <Circle cx={last.x} cy={last.y} fill={dot} r="4.2" />
+        <Circle cx={last.x} cy={last.y} fill={dotRing} fillOpacity="0.32" r="8.5" />
+        <Circle cx={last.x} cy={last.y} fill={dot} r="4" />
       </Svg>
     </View>
   )

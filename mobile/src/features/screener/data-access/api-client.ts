@@ -2,8 +2,53 @@ import { useQuery } from '@tanstack/react-query'
 import { createMMKV } from 'react-native-mmkv'
 
 import { createApiCache, createInFlight } from '@/lib/api-cache'
-import type { SessionAsset, SessionDeskResponse, ScreenerResponse, TapeBody, Universe } from '@/lib/api-types'
+import type {
+  CatalogSearchCoin,
+  CatalogSearchResponse,
+  ScreenerResponse,
+  SessionAsset,
+  SessionDeskResponse,
+  TapeBody,
+  TokenCheckResponse,
+  Universe,
+} from '@/lib/api-types'
 import { API_BASE_URL, apiUrl } from '@/lib/config'
+
+// Lightweight cache for long-tail scanned tokens and catalog search selections so `/screener/[id]`
+// can open Evidence & Seal for any Solana mint or CoinGecko token, not just the 32 screener rows.
+const longTailStore = createMMKV({ id: 'longtail-assets' })
+
+export function saveCheckedToken(check: TokenCheckResponse): void {
+  const json = JSON.stringify(check)
+  longTailStore.set(`check:${check.mint}`, json)
+  if (check.assetId && check.assetId !== check.mint) {
+    longTailStore.set(`check:${check.assetId}`, json)
+  }
+}
+
+export function readCheckedToken(id: string): TokenCheckResponse | null {
+  const raw = longTailStore.getString(`check:${id}`)
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as TokenCheckResponse
+  } catch {
+    return null
+  }
+}
+
+export function saveSearchCoin(coin: CatalogSearchCoin): void {
+  longTailStore.set(`search:${coin.id}`, JSON.stringify(coin))
+}
+
+export function readSearchCoin(id: string): CatalogSearchCoin | null {
+  const raw = longTailStore.getString(`search:${id}`)
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as CatalogSearchCoin
+  } catch {
+    return null
+  }
+}
 
 export class ApiConfigError extends Error {}
 
@@ -53,6 +98,19 @@ export function useScreener(universe: Universe = 'all') {
 
 export function useTape(path: string | null) {
   return useCachedGet<TapeBody>(path, 3 * 60_000)
+}
+
+export function useTokenCheck(mint: string | null) {
+  const trimmed = mint?.trim() ?? ''
+  const path = trimmed ? `/token-check?mint=${encodeURIComponent(trimmed)}` : null
+  return useCachedGet<TokenCheckResponse>(path, 60_000)
+}
+
+export function useCatalogSearch(query: string) {
+  const trimmed = query.trim()
+  const valid = trimmed.length >= 2 && trimmed.length <= 64 && /^[A-Za-z0-9 _.-]+$/.test(trimmed)
+  const path = valid ? `/catalog?q=${encodeURIComponent(trimmed)}` : null
+  return useCachedGet<CatalogSearchResponse>(path, 5 * 60_000)
 }
 
 /**

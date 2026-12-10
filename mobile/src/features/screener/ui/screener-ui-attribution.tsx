@@ -29,7 +29,7 @@ export function ScreenerUiUpdated({ updatedAt, refreshing }: { updatedAt?: numbe
 export function ScreenerUiAttribution({ fetchedAt, updatedAt }: { fetchedAt?: string | null; updatedAt?: number }) {
   return (
     <View style={styles.block}>
-      <Text style={styles.brand}>Data by Coingecko API</Text>
+      <Text style={styles.brand}>Data by CoinGecko API</Text>
       <Text style={styles.meta}>Not financial advice. Market data for informational verification only.</Text>
       {fetchedAt ? <Text style={styles.meta}>Fetched {new Date(fetchedAt).toLocaleString('en-US')}.</Text> : null}
       <ScreenerUiUpdated updatedAt={updatedAt} />

@@ -102,11 +102,11 @@ export function ReceiptDetailModal({
               {call.tx}
             </Text>
             <Text style={styles.proofSub}>
-              {whenText(call.at)} · {call.resolveProxy ? 'Tokenized Solana proxy print' : 'Data by Coingecko API'}
+              {whenText(call.at)} · {call.resolveProxy ? 'Tokenized Solana proxy print' : 'Data by CoinGecko API'}
             </Text>
           </Pressable>
 
-          <Text style={styles.disclaimer}>Data by Coingecko API · Paper thesis · Not financial advice.</Text>
+          <Text style={styles.disclaimer}>Data by CoinGecko API · Paper thesis · Not financial advice.</Text>
 
           <View style={styles.footer}>
             <Pressable

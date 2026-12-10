@@ -1,15 +1,31 @@
-// Paper call: hash of {asset, side, CoinGecko price, time, expiry}. The same canonical JSON as api-rs.
+// Paper call: hash of {asset, side, CoinGecko price, time, expiry, horizon, bandPct}.
+// Supports v1 (2-sig) and v2 (1-sig devnet Memo auth) matching api-rs/src/social.rs.
 
 import { EMPTY, usd } from './format.ts'
 import { apiUrl } from './config.ts'
-import { canonical, memoFor, sha256Hex, type Json } from './verify.ts'
+import { canonical, memoFor, memoV2For, sha256Hex, type Json } from './verify.ts'
 
-export type CallSide = 'long' | 'short' | 'wait'
+export type CallSide = 'long' | 'short' | 'range' | 'wait'
+export type SealableSide = 'long' | 'short' | 'range'
 export type CallKind = 'crypto' | 'rwa'
 export type CallResult = 'win' | 'loss' | 'flat'
+export type CallHorizon = '15m' | '1h' | '4h' | '24h'
 
-export const CALL_TTL_MS = 60 * 60 * 1000
+export const HORIZONS: CallHorizon[] = ['15m', '1h', '4h', '24h']
+
+export const HORIZON_MS: Record<CallHorizon, number> = {
+  '15m': 15 * 60 * 1000,
+  '1h': 60 * 60 * 1000,
+  '4h': 4 * 60 * 60 * 1000,
+  '24h': 24 * 60 * 60 * 1000,
+}
+
+export const CALL_TTL_MS = HORIZON_MS['1h']
 export const AUTH_TTL_SEC = 10 * 60
+export const MIN_BAND_PCT = 0.0035
+export const MAX_BAND_PCT = 0.5
+export const DEFAULT_BAND_PCT = 0.008
+export const DEVNET_FAUCET_URL = 'https://faucet.solana.com'
 
 export type CallTerms = {
   asset: string
@@ -17,6 +33,8 @@ export type CallTerms = {
   price: number
   at: string
   expiresAt: string
+  horizon: CallHorizon
+  bandPct?: number
 }
 
 export type StoredCall = {
@@ -30,6 +48,8 @@ export type StoredCall = {
   tx: string
   memo: string
   kind: CallKind
+  horizon: CallHorizon
+  bandPct: number | null
   result: CallResult | null
   resolvePrice: number | null
   resolveProxy: boolean
@@ -56,38 +76,94 @@ export function nowMs(): number {
   return Date.now()
 }
 
+/**
+ * Computes a deterministic Range band percentage from ATR_14 and the selected horizon,
+ * floored at MIN_BAND_PCT (0.35%) and capped at MAX_BAND_PCT (50%).
+ */
+export function computeRangeBandPct(
+  price: number | null | undefined,
+  atr: number | null | undefined,
+  horizon: CallHorizon = '1h',
+): number {
+  const scale = horizon === '15m' ? 0.4 : horizon === '1h' ? 0.65 : horizon === '4h' ? 1.0 : 1.5
+  let raw = DEFAULT_BAND_PCT * (horizon === '15m' ? 0.75 : horizon === '1h' ? 1.0 : horizon === '4h' ? 1.5 : 2.2)
+  if (hasSealablePrice(price) && typeof atr === 'number' && Number.isFinite(atr) && atr > 0) {
+    raw = (atr / price) * scale
+  }
+  const clamped = Math.min(MAX_BAND_PCT, Math.max(MIN_BAND_PCT, raw))
+  return Math.round(clamped * 10_000) / 10_000
+}
+
+export function formatBandPct(bandPct: number | null | undefined): string {
+  if (typeof bandPct !== 'number' || !Number.isFinite(bandPct) || bandPct <= 0) return EMPTY
+  return `±${(bandPct * 100).toFixed(2).replace(/\.?0+$/, '')}%`
+}
+
+export function resolutionRuleText(args: {
+  side: SealableSide
+  horizon: CallHorizon
+  price: number | null | undefined
+  bandPct?: number | null
+}): string {
+  const p = shownPrice(args.price)
+  if (args.side === 'range') {
+    const band = formatBandPct(args.bandPct ?? DEFAULT_BAND_PCT)
+    return `${args.horizon} Range: Confirmed if expiry stays within ${band} of ${p}`
+  }
+  if (args.side === 'long') {
+    return `${args.horizon} Bullish: Confirmed if expiry print is above ${p}`
+  }
+  return `${args.horizon} Bearish: Confirmed if expiry print is below ${p}`
+}
+
 export function draftCall(input: {
   asset: string
   side: CallSide
   price: number | null | undefined
   nowMs: number
+  horizon?: CallHorizon
+  bandPct?: number
 }): CallTerms | null {
   if (!input.asset || input.asset.length > 80) return null
   if (!hasSealablePrice(input.price)) return null
-  return {
+  const horizon: CallHorizon = input.horizon ?? '1h'
+  const ttlMs = HORIZON_MS[horizon]
+  if (!ttlMs) return null
+  const terms: CallTerms = {
     asset: input.asset,
     side: input.side,
     price: input.price,
     at: new Date(input.nowMs).toISOString(),
-    expiresAt: new Date(input.nowMs + CALL_TTL_MS).toISOString(),
+    expiresAt: new Date(input.nowMs + ttlMs).toISOString(),
+    horizon,
   }
+  if (input.side === 'range') {
+    const band = input.bandPct ?? DEFAULT_BAND_PCT
+    if (!Number.isFinite(band) || band < MIN_BAND_PCT || band > MAX_BAND_PCT) return null
+    terms.bandPct = band
+  }
+  return terms
 }
 
 export function termsJson(terms: CallTerms): Json {
-  return {
+  const obj: Record<string, Json> = {
     asset: terms.asset,
     at: terms.at,
     expiresAt: terms.expiresAt,
     price: terms.price,
     side: terms.side,
   }
+  if (terms.side === 'range' && terms.bandPct != null) {
+    obj.bandPct = terms.bandPct
+  }
+  return obj
 }
 
 export function signedPayload(
   terms: CallTerms,
   extra: { nonce: string; exp: number; tx: string; kind?: CallKind; engine?: CallSide },
 ): Json {
-  const payload: Json = {
+  const payload: Record<string, Json> = {
     asset: terms.asset,
     at: terms.at,
     exp: extra.exp,
@@ -98,13 +174,71 @@ export function signedPayload(
     tx: extra.tx,
     v: 1,
   }
+  if (terms.horizon !== '1h') payload.horizon = terms.horizon
+  if (terms.side === 'range' && terms.bandPct != null) payload.bandPct = terms.bandPct
   if (extra.kind) payload.kind = extra.kind
   if (extra.engine) payload.engine = extra.engine
   return payload
 }
 
+/**
+ * Builds the 1-signature Memo v2 pre-image (all payload fields except `tx` and `v`).
+ * Matches `api-rs/src/social.rs` `check_payload(..., memo_v2: true)`.
+ */
+export function v2MemoTerms(
+  terms: CallTerms,
+  extra: { nonce: string; exp: number; kind?: CallKind; engine?: CallSide },
+): Record<string, Json> {
+  const map: Record<string, Json> = {
+    asset: terms.asset,
+    at: terms.at,
+    exp: extra.exp,
+    expiresAt: terms.expiresAt,
+    horizon: terms.horizon,
+    nonce: extra.nonce,
+    price: terms.price,
+    side: terms.side,
+  }
+  if (terms.side === 'range' && terms.bandPct != null) map.bandPct = terms.bandPct
+  if (extra.kind) map.kind = extra.kind
+  if (extra.engine) map.engine = extra.engine
+  return map
+}
+
 export async function memoForTerms(terms: CallTerms): Promise<string> {
   return memoFor(await sha256Hex(canonical(termsJson(terms))))
+}
+
+export async function memoV2ForTerms(
+  terms: CallTerms,
+  extra: { nonce: string; exp: number; kind?: CallKind; engine?: CallSide },
+): Promise<string> {
+  return memoV2For(await sha256Hex(canonical(v2MemoTerms(terms, extra))))
+}
+
+export function v2CallRequest(args: {
+  address: string
+  terms: CallTerms
+  nonce: string
+  exp: number
+  tx: string
+  kind?: CallKind
+  engine?: CallSide
+}): { address: string; payload: Record<string, Json> } {
+  const preimage = v2MemoTerms(args.terms, {
+    nonce: args.nonce,
+    exp: args.exp,
+    kind: args.kind,
+    engine: args.engine,
+  })
+  return {
+    address: args.address,
+    payload: {
+      ...preimage,
+      tx: args.tx,
+      v: 2,
+    },
+  }
 }
 
 export function randomNonce(): string {
@@ -123,6 +257,7 @@ export function shownPrice(price: number | null | undefined): string {
 export function sideLabel(side: string | null | undefined): string {
   if (side === 'long') return 'Bullish'
   if (side === 'short') return 'Bearish'
+  if (side === 'range') return 'Range'
   if (side === 'wait') return 'Wait'
   return EMPTY
 }
@@ -141,12 +276,60 @@ export function whenText(iso: string | null | undefined): string {
   return `${new Date(time).toLocaleString('en-US', { timeZone: 'UTC', hour12: false })} UTC`
 }
 
+export function computeCallDelta(call: StoredCall, markPrice: number | null): number | null {
+  const exit = call.resolvePrice ?? markPrice
+  if (!call.price || call.price <= 0 || !exit || exit <= 0) return null
+  const raw = ((exit - call.price) / call.price) * 100
+  if (call.side === 'long') return raw
+  if (call.side === 'short') return -raw
+  if (call.side === 'range') {
+    // Show signed price move for range calls (band comparison determines win/loss)
+    return raw
+  }
+  return -Math.abs(raw)
+}
+
 export function isDevnetRpc(url: string | null | undefined): boolean {
   const lower = url?.trim().toLowerCase() ?? ''
   return lower.startsWith('https://') && lower.includes('devnet') && !lower.includes('mainnet')
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
+
+export async function requestDevnetAirdrop(args: {
+  rpcUrl: string
+  address: string
+  lamports?: number
+  fetchImpl?: FetchLike
+}): Promise<string> {
+  if (!isDevnetRpc(args.rpcUrl)) {
+    throw new Error('Airdrops are available on Solana devnet only.')
+  }
+  const fetchImpl = args.fetchImpl ?? fetch
+  const lamports = args.lamports ?? 1_000_000_000
+  const response = await fetchImpl(args.rpcUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'requestAirdrop',
+      params: [args.address, lamports],
+    }),
+  })
+  const body = (await response.json().catch(() => null)) as {
+    result?: string
+    error?: { message?: string; code?: number }
+  } | null
+  if (!response.ok || body?.error) {
+    const msg = body?.error?.message || `Devnet faucet returned ${response.status}.`
+    throw new Error(msg)
+  }
+  if (typeof body?.result !== 'string' || !body.result) {
+    throw new Error('Devnet faucet did not return a signature.')
+  }
+  return body.result
+}
 
 export async function waitForConfirmation(args: {
   rpcUrl: string
@@ -187,11 +370,22 @@ function messageFrom(body: unknown, status: number): string {
   return `The call service answered ${status}.`
 }
 
+function readHorizon(value: unknown): CallHorizon {
+  if (value === '15m' || value === '1h' || value === '4h' || value === '24h') return value
+  return '1h'
+}
+
+function readBandPct(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
 export function readStoredCall(value: unknown): StoredCall {
   if (!value || typeof value !== 'object') throw new Error('The call could not be read.')
   const record = value as Record<string, unknown>
   const side = record.side
-  if (side !== 'long' && side !== 'short' && side !== 'wait') throw new Error('The call could not be read.')
+  if (side !== 'long' && side !== 'short' && side !== 'range' && side !== 'wait') {
+    throw new Error('The call could not be read.')
+  }
   if (record.cluster !== 'devnet' || record.paper !== true) throw new Error('The call could not be read.')
   for (const key of ['id', 'address', 'asset', 'at', 'expiresAt', 'tx', 'memo'] as const) {
     if (typeof record[key] !== 'string' || record[key] === '') throw new Error('The call could not be read.')
@@ -211,6 +405,8 @@ export function readStoredCall(value: unknown): StoredCall {
     tx: record.tx as string,
     memo: record.memo as string,
     kind: record.kind === 'rwa' ? 'rwa' : 'crypto',
+    horizon: readHorizon(record.horizon),
+    bandPct: readBandPct(record.bandPct),
     result: result === 'win' || result === 'loss' || result === 'flat' ? result : null,
     resolvePrice: readPrice(record.resolvePrice),
     resolveProxy: record.resolveProxy === true,
@@ -248,4 +444,22 @@ export async function fetchCall(base: string, id: string, fetchImpl: FetchLike =
   const body = await response.json().catch(() => null)
   if (!response.ok) throw new SocialError(messageFrom(body, response.status), response.status)
   return readStoredCall(body)
+}
+
+export async function fetchAddressCalls(
+  base: string,
+  address: string,
+  status: 'all' | 'open' | 'resolved' = 'all',
+  fetchImpl: FetchLike = fetch,
+): Promise<StoredCall[]> {
+  const path = `/calls?address=${encodeURIComponent(address)}&status=${encodeURIComponent(status)}`
+  const response = await fetchImpl(apiUrl(base, path), {
+    headers: { accept: 'application/json' },
+  })
+  const body = await response.json().catch(() => null)
+  if (!response.ok) throw new SocialError(messageFrom(body, response.status), response.status)
+  if (!body || typeof body !== 'object' || !Array.isArray((body as { calls?: unknown }).calls)) {
+    throw new Error('The calls list could not be read.')
+  }
+  return (body as { calls: unknown[] }).calls.map((row) => readStoredCall(row))
 }

@@ -7,6 +7,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native'
 
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { useGetBalance } from '@/features/wallet/data-access/use-get-balance'
+import { DevnetFaucetButton } from '@/features/wallet/ui/devnet-faucet-button'
 import { ellipsify } from '@/features/wallet/util/ellipsify'
 import { formatError } from '@/features/wallet/util/format-error'
 import { brand, colors, fonts, radii } from '@/theme/theme'
@@ -119,6 +120,8 @@ export function WalletConnectModal({ visible, onClose }: { visible: boolean; onC
                 <Text style={styles.memoLabel}>Memo Program v2 · Paper thesis proof</Text>
                 <Text style={styles.readyText}>READY</Text>
               </View>
+
+              <DevnetFaucetButton address={String(account.address)} compact />
 
               {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
