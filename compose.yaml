@@ -1,6 +1,9 @@
 # docker compose up --build
 #   api      http://127.0.0.1:8787   (/health, /desk, /screener, /weekend, /tape)
 #   social   http://127.0.0.1:8790   (paper calls)
+#   web      http://127.0.0.1:8080   (nginx edge: GET /api/* to the api, / to the landing)
+#   ts       profile "public": Tailscale Funnel to http://web:8080 only (see deploy/README.md)
+#            (do not start until a key exists in TS_AUTHKEY_DIR)
 #   recorder writes a CoinGecko snapshot to ./data every 15 minutes
 # The API key comes from .env (copy .env.example). It is passed to api, recorder, and social.
 x-hard: &hard
@@ -30,7 +33,14 @@ x-rust: &rust
     - app
 
 networks:
+  # api, recorder and the web upstream. The Funnel container is not on this network.
   app: {}
+  # Only nginx and the Tailscale node. Funnel can reach the API only through nginx.
+  edge: {}
+
+volumes:
+  # Tailscale node identity for longtail-demo. Never delete it.
+  ts-state: {}
 
 services:
   api:
@@ -108,3 +118,44 @@ services:
     profiles: ["tools"]
     restart: "no"
     entrypoint: ["backfill"]
+  # Public edge for the demo. See deploy/README.md.
+  web:
+    <<: *hard
+    build: ./deploy/edge
+    image: longtail-edge
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    depends_on:
+      - api
+    restart: unless-stopped
+    user: "101:101"
+    networks:
+      - app
+      - edge
+  # Public demo via Tailscale Funnel. Do not start this until TS_AUTHKEY_DIR/authkey exists.
+  #   docker compose --profile public up -d ts
+  # Compose does not expand ~; default is the fx-server path. Override TS_AUTHKEY_DIR in .env.
+  # This service must not mount ~/dev/env/longtail (the devnet keypair).
+  ts:
+    <<: *hard
+    image: tailscale/tailscale:v1.104.7
+    profiles: ["public"]
+    hostname: longtail-demo
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: file:/ts-auth/authkey
+      TS_AUTH_ONCE: "true"
+      TS_HOSTNAME: longtail-demo
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_USERSPACE: "true"
+      TS_EXTRA_ARGS: --advertise-tags=tag:longtail-demo
+    volumes:
+      - ${TS_AUTHKEY_DIR:-/home/admin1/dev/env/longtail-ts}:/ts-auth:ro
+      - ts-state:/var/lib/tailscale
+      - ./deploy/ts:/config:ro
+    tmpfs:
+      - /tmp
+      - /var/run/tailscale
+    networks:
+      - edge
