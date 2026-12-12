@@ -55,6 +55,8 @@ export type ScreenerRow = {
   image: string | null
   coinId: string | null
   poolAddress: string | null
+  /** Solana mint for the external "Trade on Jupiter" link. Optional: older API bodies and cached rows lack it. */
+  solanaMint?: string | null
   source: RowSource
   price: number | null
   gapOrChangePct: number | null

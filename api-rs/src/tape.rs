@@ -201,6 +201,22 @@ struct CoinPool {
     prefetched: Option<Vec<Candle>>,
 }
 
+pub const WRAPPED_SOL_MINT: &str = "So11111111111111111111111111111111111111112";
+
+/// The Solana mint of a CoinGecko coin (`/coins/{id}` → `platforms.solana`; wrapped SOL for `solana`).
+/// `None` when the coin has no Solana listing, e.g. native BTC. Shares the cached `/coins/{id}` body with the tape.
+pub async fn coin_solana_mint(cg: &Cg, coin_id: &str) -> Result<Option<String>, ApiError> {
+    let coin = cg
+        .get(
+            &format!("/coins/{}?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false&sparkline=false", encode_uri_component(coin_id)),
+            Duration::from_secs(5 * 60),
+        )
+        .await
+        .map_err(cg_error)?;
+    let listed = coin.pointer("/platforms/solana").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    Ok(listed.or_else(|| (coin_id == "solana").then(|| WRAPPED_SOL_MINT.to_string())))
+}
+
 async fn pool_for_coin(cg: &Cg, coin_id: &str, tf: Timeframe) -> Result<Option<CoinPool>, ApiError> {
     let cache_key = format!("{coin_id}:{}", if tf.is_intraday() { "intra" } else { "day" });
     if !cg.is_replay() {
@@ -216,18 +232,9 @@ async fn pool_for_coin(cg: &Cg, coin_id: &str, tf: Timeframe) -> Result<Option<C
             }));
         }
     }
-    let coin = cg
-        .get(
-            &format!("/coins/{}?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false&sparkline=false", encode_uri_component(coin_id)),
-            Duration::from_secs(5 * 60),
-        )
-        .await
-        .map_err(cg_error)?;
-    let listed = coin.pointer("/platforms/solana").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-    let mint = listed.unwrap_or_else(|| if coin_id == "solana" { "So11111111111111111111111111111111111111112".into() } else { String::new() });
-    if mint.is_empty() {
+    let Some(mint) = coin_solana_mint(cg, coin_id).await? else {
         return Ok(None);
-    }
+    };
     let Ok(body) = cg
         .get(&format!("/onchain/networks/solana/tokens/{}/pools?page=1", encode_uri_component(&mint)), Duration::from_secs(5 * 60))
         .await

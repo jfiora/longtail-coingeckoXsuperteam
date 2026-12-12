@@ -89,4 +89,5 @@ test('tokenCheckToScreenerRow preserves null metrics and Grade F risk', () => {
   assert.equal(row.source, 'unavailable')
   assert.equal(row.price, null)
   assert.equal(row.risk, HIGH_RISK_WARNING)
+  assert.equal(row.solanaMint, BONK)
 })

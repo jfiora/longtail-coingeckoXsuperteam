@@ -20,7 +20,7 @@ use crate::{
     news::load_news,
     sessiondesk::{ApiError, SessionAsset, build_session_desk_assets},
     snapshots::iso,
-    tape::{Timeframe, load_tape},
+    tape::{Timeframe, coin_solana_mint, load_tape},
 };
 
 const ALL_PER_CRYPTO_CATEGORY: usize = 12;
@@ -68,6 +68,8 @@ pub struct ScreenerRow {
     pub image: Option<String>,
     pub coin_id: Option<String>,
     pub pool_address: Option<String>,
+    /// Solana mint of the asset, for the external "Trade on Jupiter" link. `None` when it has no Solana listing.
+    pub solana_mint: Option<String>,
     pub source: &'static str,
     pub price: Option<f64>,
     pub gap_or_change_pct: Option<f64>,
@@ -256,6 +258,7 @@ async fn score_rwa_row(cg: &Cg, asset: &SessionAsset, insight_counts: &HashMap<S
         image: asset.image.clone(),
         coin_id: asset.coin_id.clone(),
         pool_address: asset.pool.address.clone(),
+        solana_mint: asset.solana_mint.clone().filter(|m| !m.is_empty()),
         source,
         price: asset.price_now,
         gap_or_change_pct: asset.gap,
@@ -287,6 +290,8 @@ async fn score_crypto_row(cg: &Cg, coin: &CoinChoice, insight_counts: &HashMap<S
         load_news(cg, &coin.id),
     );
     let insight_hits = insight_counts.get(&coin.id).copied().unwrap_or(0);
+    // After the tape, so the `/coins/{id}` body it fetched is a cache hit. A failed lookup only hides the link.
+    let solana_mint = coin_solana_mint(cg, &coin.id).await.ok().flatten();
 
     match tape_res {
         Ok(tape) => {
@@ -328,6 +333,7 @@ async fn score_crypto_row(cg: &Cg, coin: &CoinChoice, insight_counts: &HashMap<S
                 image: coin.image.clone(),
                 coin_id: Some(coin.id.clone()),
                 pool_address,
+                solana_mint,
                 source: tape.source,
                 price: coin.price.or_else(|| tape.candles.last().map(|c| c.c)),
                 gap_or_change_pct: coin.change_24h.or(coin.change),
@@ -370,6 +376,7 @@ async fn score_crypto_row(cg: &Cg, coin: &CoinChoice, insight_counts: &HashMap<S
                 image: coin.image.clone(),
                 coin_id: Some(coin.id.clone()),
                 pool_address: None,
+                solana_mint,
                 source: "unavailable",
                 price: coin.price,
                 gap_or_change_pct: coin.change_24h.or(coin.change),
@@ -626,6 +633,12 @@ mod tests {
         assert_eq!(res.rows[2].verdict, "Wait");
         assert_eq!(res.rows[2].conviction_score, 0);
         assert_eq!(res.summary.top_solana_mover.as_ref().map(|r| r.id.as_str()), Some("solana"));
+        let mint_of = |id: &str| res.rows.iter().find(|r| r.id == id).and_then(|r| r.solana_mint.clone());
+        assert_eq!(mint_of("solana").as_deref(), Some(sol_mint));
+        assert_eq!(mint_of("bitcoin"), None, "native BTC has no Solana mint");
+        assert_eq!(mint_of("broken-coin"), None);
+        let json = serde_json::to_value(&res.rows[0]).unwrap();
+        assert!(json.get("solanaMint").is_some(), "rows expose the optional solanaMint field");
 
         let feed = build_feed(now_ms, Some(&res));
         let setups = feed["setups"].as_array().unwrap();

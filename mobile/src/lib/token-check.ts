@@ -114,6 +114,7 @@ export function tokenCheckToScreenerRow(check: TokenCheckResponse): ScreenerRow 
     image: check.image,
     coinId: check.coinId,
     poolAddress: check.poolAddress,
+    solanaMint: check.mint,
     source: check.poolAddress ? 'coingecko-onchain' : 'unavailable',
     price: check.priceUsd,
     gapOrChangePct: check.priceChange24h,
