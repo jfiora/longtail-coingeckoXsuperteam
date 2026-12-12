@@ -40,6 +40,7 @@ import { ScreenerUiAttribution } from './ui/screener-ui-attribution'
 import { ScreenerUiBadge, ScreenerUiContext } from './ui/screener-ui-badge'
 import { ScreenerUiModeSwitch } from './ui/screener-ui-mode-switch'
 import { ScreenerUiError, ScreenerUiLoading } from './ui/screener-ui-state'
+import { ScreenerUiTradeJupiter } from './ui/screener-ui-trade-jupiter'
 
 const DETAIL_TFS: TapeTimeframe[] = ['15m', '1h', '4h', '1d']
 
@@ -403,6 +404,8 @@ function Detail({
           rwa={row.universe === 'rwa'}
           ticker={row.ticker}
         />
+
+        <ScreenerUiTradeJupiter mint={row.solanaMint ?? asset?.solanaMint} ticker={row.ticker} />
 
         <ScreenerUiAttribution fetchedAt={fetchedAt} updatedAt={updatedAt} />
       </ScrollView>
